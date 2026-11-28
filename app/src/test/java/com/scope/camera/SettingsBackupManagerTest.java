@@ -145,7 +145,7 @@ public class SettingsBackupManagerTest {
         assertEquals(AppSettings.BRAIN_LIKA_FILM, parsed.preferences.get(AppSettings.BRAIN));
         assertEquals("Silver Punch", parsed.preferences.get(AppSettings.RECIPE_2_NAME));
         assertEquals(AppSettings.PHOTO_OUTPUT_JPEG_ONLY, parsed.preferences.get(AppSettings.PHOTO_OUTPUT));
-        assertEquals(Boolean.TRUE, parsed.preferences.get(AppSettings.LOCATION));
+        assertEquals(Boolean.FALSE, parsed.preferences.get(AppSettings.LOCATION));
         assertEquals(AppSettings.OVERRIDE_OFF, parsed.preferences.get(AppSettings.SKIN_PROTECTION_MODE));
         assertFalse(parsed.preferences.containsKey("keep_raw"));
         assertFalse(parsed.preferences.containsKey("strip_geo"));
