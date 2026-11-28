@@ -169,7 +169,7 @@ final class PhotoRepository {
             } catch (RuntimeException e) {
                 Log.w(TAG, "Failed to decode first video frame: " + item.uri, e);
             } finally {
-                try { retriever.release(); } catch (RuntimeException ignored) { }
+                try { retriever.release(); } catch (Exception ignored) { }
             }
             return null;
         }
