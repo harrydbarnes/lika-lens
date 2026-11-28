@@ -158,39 +158,20 @@ final class PhotoRepository {
         if (context == null || item == null || item.uri == null) return null;
         int size = Math.max(128, targetPx);
         if (item.isVideo) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    Bitmap thumb = context.getContentResolver().loadThumbnail(
-                            item.uri, new android.util.Size(size, size), null);
-                    if (thumb != null) return thumb;
-                } catch (Exception e) {
-                    Log.d(TAG, "ContentResolver.loadThumbnail fallback for video: " + item.uri, e);
-                }
-            }
+            // System thumbnails often use a representative frame from the middle
+            // of the clip. The opening preview must match playback at time zero.
             android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
             try {
                 retriever.setDataSource(context, item.uri);
-                Bitmap frame = null;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    try {
-                        frame = retriever.getScaledFrameAtTime(-1L,
-                                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
-                    } catch (RuntimeException ignored) { }
-                }
-                if (frame == null) {
-                    frame = retriever.getFrameAtTime(-1L,
-                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                    if (frame != null) {
-                        frame = GifMediaHelper.scaleDown(frame, size);
-                    }
-                }
-                return frame;
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed to decode video thumbnail: " + item.uri, t);
-                return null;
+                Bitmap frame = retriever.getFrameAtTime(0L,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST);
+                if (frame != null) return GifMediaHelper.scaleDown(frame, size);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Failed to decode first video frame: " + item.uri, e);
             } finally {
-                try { retriever.release(); } catch (Throwable ignored) { }
+                try { retriever.release(); } catch (RuntimeException ignored) { }
             }
+            return null;
         }
         try {
             android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();

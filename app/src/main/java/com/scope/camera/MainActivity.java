@@ -164,6 +164,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private TextView outputModeText;
     private FrameLayout galleryContainer;
     private ImageView galleryButton;
+    private android.net.Uri galleryThumbnailUri;
     private View galleryProcessingScrim;
     private android.widget.ProgressBar galleryProcessingSpinner;
     private TextView shutterValueText;
@@ -3178,9 +3179,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         final long stillJob = captureJobs.begin();
         updateGalleryProcessingUi();
         final RawDeveloper.Look stillLook = RawDeveloper.Look.fromPreferences(this);
-        // The video preview is unmirrored; Quick Take in photo mode remains mirrored.
-        stillLook.flipHorizontal = VideoRecordingCoordinator.flipVideoStill(isFront,
-                VideoRecordingCoordinator.unmirrorFrontVideoPreview(isFront, videoMode), wantMirror);
+        // TextureView.getBitmap() on front camera is already mirrored in upright coordinates after rotation.
+        stillLook.flipHorizontal = isFront && !wantMirror;
         processor.execute(() -> {
             boolean stillSucceeded = false;
             Bitmap frameBmp = rawBitmap;
@@ -4362,8 +4362,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             }
             Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
             boolean isFront = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
-            boolean mirroredPreview = isFront && !VideoRecordingCoordinator.unmirrorFrontVideoPreview(isFront, videoMode);
-            Rect focusRect = CameraExposureHelper.computeMeteringRect(cropRegion, nx, ny, mirroredPreview, 0.10f);
+            Rect focusRect = CameraExposureHelper.computeMeteringRect(cropRegion, nx, ny, isFront, 0.10f);
 
             MeteringRectangle meteringRect = new MeteringRectangle(focusRect, MeteringRectangle.METERING_WEIGHT_MAX);
             currentAfRegions = doAf ? new MeteringRectangle[]{meteringRect} : null;
@@ -6896,6 +6895,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         View source = galleryContainer;
         android.graphics.drawable.Drawable drawable = galleryButton != null ? galleryButton.getDrawable() : null;
         if (source != null && source.isShown() && source.getWidth() > 0 && source.getHeight() > 0
+                && (!latest.isVideo || latest.uri.equals(galleryThumbnailUri))
                 && drawable instanceof android.graphics.drawable.BitmapDrawable) {
             Bitmap original = ((android.graphics.drawable.BitmapDrawable) drawable).getBitmap();
             if (original != null && !original.isRecycled()) {
@@ -6967,6 +6967,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             updateGalleryButton();
             return;
         }
+        galleryThumbnailUri = null; // Quick still has not been matched to its published URI yet.
         galleryButton.setImageBitmap(thumbnail);
         if (galleryContainer != null) {
             galleryContainer.animate().cancel();
@@ -6989,6 +6990,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (latest == null) {
                 runOnUiThread(() -> {
                     if (galleryButton != null && !isFinishing() && !isDestroyed()) {
+                        galleryThumbnailUri = null;
                         galleryButton.setImageResource(R.drawable.ic_lika_lens);
                     }
                 });
@@ -6998,6 +7000,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (thumbnail != null) {
                 runOnUiThread(() -> {
                     if (galleryButton != null && !isFinishing() && !isDestroyed()) {
+                        galleryThumbnailUri = latest.uri;
                         galleryButton.setImageBitmap(thumbnail);
                     } else if (!thumbnail.isRecycled()) {
                         thumbnail.recycle();
@@ -9095,12 +9098,6 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         // Only compensate for actual display rotation. In portrait, the old
         // hard-coded 90° rotation turned the preview sideways and into a band.
         matrix.postRotate(-surfaceRotationDegrees, centerX, centerY);
-        // Video encoders save the front camera unmirrored, so show that same
-        // orientation before recording instead of flipping on playback.
-        if (VideoRecordingCoordinator.unmirrorFrontVideoPreview(
-                facing == CameraCharacteristics.LENS_FACING_FRONT, videoMode)) {
-            matrix.postScale(-1f, 1f, centerX, centerY);
-        }
         float frameScale = Math.min(frame.width() / viewWidth, frame.height() / viewHeight);
         matrix.postScale(frameScale, frameScale, centerX, centerY);
         matrix.postTranslate(frame.centerX() - centerX, frame.centerY() - centerY);

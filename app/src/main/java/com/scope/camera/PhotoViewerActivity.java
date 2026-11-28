@@ -56,6 +56,7 @@ public class PhotoViewerActivity extends Activity {
     private ImageView openingThumbnail;
     private boolean openingAnimationFinished;
     private boolean openingMediaReady;
+    private boolean openingVideoStartPending;
     private FrameLayout videoContainer;
     private VideoView videoView;
     private View videoGestureOverlay;
@@ -359,6 +360,7 @@ public class PhotoViewerActivity extends Activity {
             animator.addListener(new android.animation.AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(android.animation.Animator animation) {
                     openingAnimationFinished = true;
+                    startPendingOpeningVideo();
                     finishOpeningAnimationIfReady();
                 }
             });
@@ -371,6 +373,16 @@ public class PhotoViewerActivity extends Activity {
             }, 3000L);
           }
         });
+    }
+
+    private void startPendingOpeningVideo() {
+        if (!VideoOpeningGate.shouldStart(openingVideoStartPending, openingAnimationFinished,
+                viewerActive, videoPrepared, currentIsVideo) || videoView == null) return;
+        openingVideoStartPending = false;
+        videoView.start();
+        updateVideoPlaybackUi();
+        mainHandler.removeCallbacks(videoProgressTicker);
+        mainHandler.post(videoProgressTicker);
     }
 
     private void finishOpeningAnimationIfReady() {
@@ -724,7 +736,10 @@ public class PhotoViewerActivity extends Activity {
             if (videoSeekBar != null) {
                 videoSeekBar.setMax(Math.max(1, (int) currentVideoDurationMs));
             }
-            if (viewerActive) {
+            if (openingThumbnail != null) {
+                openingVideoStartPending = true;
+                startPendingOpeningVideo();
+            } else if (viewerActive) {
                 videoView.start();
             } else {
                 videoView.seekTo(1);
@@ -819,6 +834,7 @@ public class PhotoViewerActivity extends Activity {
     }
 
     private void stopVideoPlayback() {
+        openingVideoStartPending = false;
         mainHandler.removeCallbacks(videoProgressTicker);
         videoPrepared = false;
         videoScrubbing = false;
@@ -1279,6 +1295,7 @@ public class PhotoViewerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28 && photoView != null && photoView.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable)
             ((android.graphics.drawable.AnimatedImageDrawable) photoView.getDrawable()).start();
         if (currentIsVideo && videoView != null && videoPrepared) {
+            startPendingOpeningVideo();
             updateVideoPlaybackUi();
         }
     }
