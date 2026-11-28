@@ -200,7 +200,7 @@ public class AppSettingsTest {
         assertEquals("LIKA", updates.get(AppSettings.FILE_PREFIX));
         assertEquals(AppSettings.CURRENT_SETTINGS_VERSION, updates.get(AppSettings.SETTINGS_VERSION));
         assertEquals(AppSettings.PHOTO_OUTPUT_JPEG_ONLY, updates.get(AppSettings.PHOTO_OUTPUT));
-        assertEquals(Boolean.TRUE, updates.get(AppSettings.LOCATION));
+        assertFalse(updates.containsKey(AppSettings.LOCATION));
         assertEquals(AppSettings.UPDATE_CHANNEL_STABLE, updates.get(AppSettings.UPDATE_CHANNEL));
         assertEquals(AppSettings.OVERRIDE_OFF, updates.get(AppSettings.SKIN_PROTECTION_MODE));
         assertEquals(AppSettings.OVERRIDE_AUTO, updates.get(AppSettings.SMART_VIBRANCE_MODE));
@@ -230,6 +230,32 @@ public class AppSettingsTest {
         assertFalse(AppSettings.computeMigration(v1, updates2, removals2));
         assertTrue(updates2.isEmpty());
         assertTrue(removals2.isEmpty());
+    }
+
+    @Test public void newInstallMigrationDoesNotEnableLocationWithoutConsent() {
+        Map<String, Object> updates = new HashMap<>();
+        Set<String> removals = new HashSet<>();
+        assertTrue(AppSettings.computeMigration(new HashMap<>(), updates, removals));
+        assertFalse(updates.containsKey(AppSettings.LOCATION));
+    }
+
+    @Test public void regionalFrameRateUsesLocaleHintAndSafeFallback() {
+        assertEquals("25 fps (PAL)", AppSettings.regionalVideoFps("GB"));
+        assertEquals("25 fps (PAL)", AppSettings.regionalVideoFps("de"));
+        assertEquals("30 fps", AppSettings.regionalVideoFps("US"));
+        assertEquals("30 fps", AppSettings.regionalVideoFps(null));
+    }
+
+    @Test public void migrationPreservesExplicitLocationAndCacheSize() {
+        Map<String, Object> state = new HashMap<>();
+        state.put(AppSettings.SETTINGS_VERSION, AppSettings.CURRENT_SETTINGS_VERSION);
+        state.put(AppSettings.LOCATION, false);
+        state.put(AppSettings.EDITABLE_ARCHIVE_LIMIT, "512 MB (Recommended)");
+        Map<String, Object> updates = new HashMap<>();
+        Set<String> removals = new HashSet<>();
+        assertTrue(AppSettings.computeMigration(state, updates, removals));
+        assertFalse(updates.containsKey(AppSettings.LOCATION));
+        assertEquals(AppSettings.EDITABLE_ARCHIVE_512MB, updates.get(AppSettings.EDITABLE_ARCHIVE_LIMIT));
     }
 
     @Test

@@ -942,12 +942,29 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION);
-        } else if (AppSettings.getBoolean(this, AppSettings.LOCATION, false)) {
-            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
-                    && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_PERMISSION);
-            }
+        } else {
+            requestLocationChoiceIfNeeded();
         }
+    }
+
+    private void requestLocationChoiceIfNeeded() {
+        if (isFinishing() || isDestroyed() || AppSettings.prefs(this).contains(AppSettings.LOCATION)) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Save photo and video locations?")
+                .setMessage("Add the location to new photos and videos when available. You can change this in Settings.")
+                .setPositiveButton("Allow location", (dialog, which) -> {
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                        AppSettings.prefs(this).edit().putBoolean(AppSettings.LOCATION, true).apply();
+                    } else {
+                        requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_PERMISSION);
+                    }
+                })
+                .setNegativeButton("Not now", (dialog, which) ->
+                        AppSettings.prefs(this).edit().putBoolean(AppSettings.LOCATION, false).apply())
+                .setCancelable(false)
+                .show();
     }
 
     @Override public void onAttachedToWindow() {
@@ -2599,7 +2616,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void cycleVideoFps() {
-        String current = AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)");
+        String current = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
         int currentIndex = 0;
         for (int i = 0; i < AppSettings.VIDEO_FPS_CHOICES.length; i++) {
             if (VideoRecordingCoordinator.computeTargetFps(AppSettings.VIDEO_FPS_CHOICES[i])
@@ -3392,7 +3409,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
 
             String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
-            String fpsChoice = AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)");
+            String fpsChoice = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
             int requestedFps = VideoRecordingCoordinator.computeTargetFps(fpsChoice);
             final VideoRecordingCoordinator.FpsRangeDecision fpsDecision = resolveVideoFpsForCamera(
                     characteristics, isContinuation ? activeTakeFps : requestedFps, videoSize);
@@ -3464,7 +3481,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 mediaRecorder.setAudioSamplingRate(48000);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         && audioCfg.allowAudioZoom
-                        && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, true)) {
+                        && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)) {
                     try {
                         float micZoom = Math.max(0f, Math.min(1f, (requestedZoom - 1.0f) / 4.0f));
                         mediaRecorder.setPreferredMicrophoneFieldDimension(micZoom);
@@ -3727,7 +3744,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private String videoProfileLabel() {
         String base = VideoRecordingCoordinator.formatProfileLabel(videoSize,
-                AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)"),
+                AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)),
                 AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen"));
         String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
         if (stab.startsWith("Locked")) {
@@ -4563,7 +4580,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private void updateQuickButtons() {
         if (aspectButton != null) aspectButton.setText(AppSettings.get(this, AppSettings.ASPECT_RATIO, "4:3"));
         if (videoFpsButton != null) {
-            String fps = AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)");
+            String fps = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
             videoFpsButton.setText(fps.startsWith("24") ? "24 FPS"
                     : fps.startsWith("25") ? "25 FPS"
                     : fps.startsWith("30") ? "30 FPS" : "60 FPS");
@@ -4983,7 +5000,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private Size chooseRawSize(Size[] sizes) {
         if (sizes == null || sizes.length == 0) return null;
-        String choice = AppSettings.get(this, AppSettings.RAW_SIZE, "Maximum sensor resolution");
+        String choice = AppSettings.get(this, AppSettings.RAW_SIZE, "12 MP · faster development");
         List<Size> candidates = new ArrayList<>(Arrays.asList(sizes));
         candidates.sort(Comparator.comparingLong(s -> (long) s.getWidth() * s.getHeight()));
         if (choice.startsWith("12 MP")) {
@@ -5743,7 +5760,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     RawArchive.writeArchive(this, rawFrame);
                     PhotoEditStore.save(this, meta.archiveKey, recipe.look);
                     String limitChoice = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT,
-                            AppSettings.EDITABLE_ARCHIVE_512MB);
+                            AppSettings.EDITABLE_ARCHIVE_2GB);
                     RawArchive.enforceStorageLimit(this, limitChoice, meta.archiveKey);
                 } catch (Exception archiveErr) {
                     Log.w(TAG, "Could not save editable RAW archive", archiveErr);
@@ -6407,7 +6424,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private Location getCaptureLocation() {
-        if (!AppSettings.getBoolean(this, AppSettings.LOCATION, true)) return null;
+        if (!AppSettings.getBoolean(this, AppSettings.LOCATION, false)) return null;
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
                 && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             return null;
@@ -6563,7 +6580,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
 
-                boolean writeLocation = AppSettings.getBoolean(this, AppSettings.LOCATION, true);
+                boolean writeLocation = AppSettings.getBoolean(this, AppSettings.LOCATION, false);
                 if (!writeLocation) {
                     exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE, null);
                     exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, null);
@@ -7250,11 +7267,13 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         if (modeNote == null) return;
         final String status;
         if (videoMode) {
-            String fps = AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)");
+            String fps = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
             String fpsTag = fps.startsWith("24") ? "24 FPS CINEMATIC"
                     : fps.startsWith("25") ? "25 FPS PAL"
                     : fps.startsWith("30") ? "30 FPS" : "60 FPS";
-            status = videoState.isRecordingOrPaused() ? "TAP ⟳ TO SWITCH" : "VIDEO · " + fpsTag;
+            boolean lookOn = isVideoFilmLookEnabledForPreview();
+            status = videoState.isRecordingOrPaused() ? "TAP ⟳ TO SWITCH"
+                    : (lookOn ? "LOOK ON · " : "LOOK OFF · ") + fpsTag;
         } else {
             boolean easy = AppSettings.getBoolean(this, AppSettings.EASY_MODE, true);
             if (isNightStackingActive()) {
@@ -8224,7 +8243,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         if ((videoState.isRecordingOrPaused() || videoState.isPreparing()) && mediaRecorder != null
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                 && audioZoomSupported
-                && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, true)
+                && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)
                 && !audioPref.startsWith("Unprocessed")
                 && !audioPref.startsWith("Muted")
                 && !audioPref.contains("Speech")
@@ -8548,7 +8567,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             return activeTakeFps;
         }
         int requestedFps = VideoRecordingCoordinator.computeTargetFps(
-                AppSettings.get(this, AppSettings.VIDEO_FPS, "24 fps (Cinematic)"));
+                AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)));
         if (characteristics == null) return requestedFps;
         return resolveVideoFpsForCamera(characteristics, requestedFps, videoSize).effectiveFps;
     }
@@ -10015,13 +10034,18 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (activityResumed && cameraDevice != null && cameraLifecycleState.isStarted()) beginVideoRecording(audioAllowed);
             return;
         }
-        if (requestCode == CAMERA_PERMISSION && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) openCameraIfReady();
+        if (requestCode == CAMERA_PERMISSION && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            openCameraIfReady();
+            requestLocationChoiceIfNeeded();
+        }
         else if (requestCode == CAMERA_PERMISSION) {
             cameraState.setText("CAMERA PERMISSION REQUIRED");
             showMessage("Allow camera access to use Lika Lens.");
         }
         if (requestCode == LOCATION_PERMISSION) {
-            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            AppSettings.prefs(this).edit().putBoolean(AppSettings.LOCATION, granted).apply();
             if (granted) showMessage("GPS geotagging active");
         }
     }

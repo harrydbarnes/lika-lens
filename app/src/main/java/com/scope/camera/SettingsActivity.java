@@ -382,7 +382,7 @@ public class SettingsActivity extends Activity {
                     addChoice("Exposure mode", "Auto exposure or manual shutter/ISO (adjusted in the viewfinder HUD)", AppSettings.EXPOSURE_MODE,
                             new String[]{"Auto exposure", "Manual exposure"}, "Auto exposure");
                     addChoice("RAW capture size", "Resolution of RAW captures and editable sensor originals", AppSettings.RAW_SIZE,
-                            new String[]{"Maximum sensor resolution", "12 MP · faster development"}, "Maximum sensor resolution");
+                            new String[]{"Maximum sensor resolution", "12 MP · faster development"}, "12 MP · faster development");
                     addChoice("Astrophotography / Night mode", "Extended exposure for low-light stationary captures", AppSettings.ASTROPHOTOGRAPHY,
                             AppSettings.ASTRO_CHOICES, "Auto (when stationary at night)");
                     addChoice("Anti-banding / flicker", "Match mains frequency to prevent artificial lighting flicker", AppSettings.ANTI_BANDING,
@@ -416,7 +416,7 @@ public class SettingsActivity extends Activity {
         boolean hdrEnabled = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
         beginSection("VIDEO RECORDING & SHUTTER", "Frame cadence, codec, HDR, shutter angle, and stabilization.");
         addChoice("Video frame rate", "Recording cadence (validated against active camera FPS ranges)", AppSettings.VIDEO_FPS,
-                AppSettings.VIDEO_FPS_CHOICES, "24 fps (Cinematic)");
+                AppSettings.VIDEO_FPS_CHOICES, AppSettings.defaultVideoFps(this));
         addChoice("Video framing", "Recording aspect ratio", AppSettings.VIDEO_ASPECT,
                 new String[]{"16:9 Widescreen", "2.39:1 Cinemascope"}, "16:9 Widescreen");
         addChoice("Video bitrate", "Target encoder bitrate (scaled automatically when HDR is active)", AppSettings.VIDEO_BITRATE,
@@ -444,7 +444,7 @@ public class SettingsActivity extends Activity {
                             ? AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM_SUPPORTED, false)
                             : VideoRecordingCoordinator.probeAudioZoomSupported(this);
                     if (audioZoomCapable) {
-                        addSwitch("Directional audio zoom", "Steer built-in microphone array pickup toward zoomed subject during recording", AppSettings.AUDIO_ZOOM, true);
+                        addSwitch("Directional audio zoom", "Steer built-in microphone array pickup toward zoomed subject during recording", AppSettings.AUDIO_ZOOM, false);
                     } else {
                         String reason = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
                                 ? "Unavailable · requires Android 10 (API 29) or newer"
@@ -464,12 +464,12 @@ public class SettingsActivity extends Activity {
     }
 
     private void populateGeneralSettings() {
-        final String archiveLimit = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_512MB);
+        final String archiveLimit = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_2GB);
         beginSection("PHOTO OUTPUT & EDITABLE ORIGINALS", "Gallery exports and app-private sensor originals for re-editing.");
         addChoice("Photo output", "Gallery receives JPEGs (with private RAW edit cache); \"DNG original only\" saves to Pictures/Lika Lens/RAW (open in Photos/RAW apps)",
                 AppSettings.PHOTO_OUTPUT, AppSettings.PHOTO_OUTPUT_CHOICES, AppSettings.PHOTO_OUTPUT_JPEG_ONLY);
-        addChoice("Editable originals limit", "Maximum app-private RAW cache before oldest unpinned originals are trimmed",
-                AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_LIMIT_CHOICES, AppSettings.EDITABLE_ARCHIVE_512MB);
+        addChoice("Editable originals limit", "Older unpinned originals are removed when full; JPEGs remain. Originals are removed if the app is uninstalled.",
+                AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_LIMIT_CHOICES, AppSettings.EDITABLE_ARCHIVE_2GB);
         final TextView archiveDetailView = addInfoWithDetail("Editable originals cache",
                 "Calculating cache usage…\nTap to clear cache (Gallery JPEGs & DNGs stay untouched)",
                 ACCENT, this::showClearArchiveDialog);
@@ -485,7 +485,7 @@ public class SettingsActivity extends Activity {
         });
 
         beginSection("FILES, METADATA & ERGONOMICS", "Naming, folder layout, JPEG encoding, GPS, and handedness.");
-        addSwitch("Save location (GPS)", "Embed GPS coordinates in exported JPEG, DNG, and video files when permitted", AppSettings.LOCATION, true);
+        addSwitch("Save location (GPS)", "Embed GPS coordinates in exported JPEG, DNG, and video files when permitted", AppSettings.LOCATION, false);
         addChoice("Left-hand mode", "Shift header controls or swap camera flip and gallery placement",
                 AppSettings.LEFT_HAND_MODE, AppSettings.LEFT_HAND_MODE_CHOICES, AppSettings.LEFT_HAND_OFF);
         addChoice("File naming pattern", "Format for exported file names", AppSettings.FILE_NAMING,
@@ -1527,7 +1527,8 @@ public class SettingsActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 1002) {
-            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             AppSettings.prefs(this).edit().putBoolean(AppSettings.LOCATION, granted).apply();
             rebuildContent(false);
         }
@@ -1781,7 +1782,7 @@ public class SettingsActivity extends Activity {
         if (hapticsEnabled) {
             getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         }
-        final String limitChoice = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_512MB);
+        final String limitChoice = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_2GB);
         FrameLayout scrim = new FrameLayout(this);
         LinearLayout box = new LinearLayout(this);
         Dialog dialog = UiKit.createModalCardDialog(this, scrim, box, 420, 0.90f);

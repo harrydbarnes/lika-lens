@@ -68,7 +68,7 @@ final class PhotoCopyExporter {
 
             ExifInterface sourceExif = readExif(context, sourceUri);
             boolean writeExifParams = AppSettings.getBoolean(context, AppSettings.EXIF_PARAMS, true);
-            boolean writeLocation = AppSettings.getBoolean(context, AppSettings.LOCATION, true);
+            boolean writeLocation = AppSettings.getBoolean(context, AppSettings.LOCATION, false);
 
             try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(output, "rw")) {
                 if (pfd != null) {
@@ -117,7 +117,7 @@ final class PhotoCopyExporter {
             }
             if (copiedArchive) {
                 PhotoEditStore.saveEdited(context, key, look);
-                String limitChoice = AppSettings.get(context, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_512MB);
+                String limitChoice = AppSettings.get(context, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_2GB);
                 RawArchive.enforceStorageLimit(context, limitChoice, key);
             }
             return new PhotoRepository.Photo(output, key + ".jpg", System.currentTimeMillis());

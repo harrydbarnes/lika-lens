@@ -63,9 +63,9 @@ final class AppSettings {
 
     static final String EDITABLE_ARCHIVE_LIMIT = "editable_archive_limit";
     static final String EDITABLE_ARCHIVE_256MB = "256 MB";
-    static final String EDITABLE_ARCHIVE_512MB = "512 MB (Recommended)";
+    static final String EDITABLE_ARCHIVE_512MB = "512 MB";
     static final String EDITABLE_ARCHIVE_1GB = "1 GB";
-    static final String EDITABLE_ARCHIVE_2GB = "2 GB";
+    static final String EDITABLE_ARCHIVE_2GB = "2 GB (Recommended)";
     static final String EDITABLE_ARCHIVE_UNLIMITED = "Unlimited";
     static final String[] EDITABLE_ARCHIVE_LIMIT_CHOICES = {
             EDITABLE_ARCHIVE_256MB,
@@ -485,6 +485,24 @@ final class AppSettings {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** Locale is a best-effort regional hint, not a measurement of local lighting. */
+    static String regionalVideoFps(String country) {
+        if (country == null) return "30 fps";
+        switch (country.toUpperCase(java.util.Locale.ROOT)) {
+            case "GB": case "IE": case "FR": case "DE": case "ES": case "IT":
+            case "NL": case "BE": case "PT": case "AT": case "CH": case "DK":
+            case "SE": case "NO": case "FI": case "PL": case "CZ": case "GR":
+            case "AU": case "NZ": case "IN": case "CN": case "ZA":
+                return "25 fps (PAL)";
+            default: return "30 fps";
+        }
+    }
+
+    static String defaultVideoFps(Context context) {
+        java.util.Locale locale = context.getResources().getConfiguration().locale;
+        return regionalVideoFps(locale == null ? null : locale.getCountry());
+    }
+
     static String get(Context context, String key, String fallback) {
         return prefs(context).getString(key, fallback);
     }
@@ -506,7 +524,7 @@ final class AppSettings {
     }
 
     static long parseEditableArchiveLimitBytes(String choice) {
-        if (choice == null) return 512L * 1024L * 1024L;
+        if (choice == null) return 2048L * 1024L * 1024L;
         if (choice.startsWith("256")) return 256L * 1024L * 1024L;
         if (choice.startsWith("1 GB")) return 1024L * 1024L * 1024L;
         if (choice.startsWith("2 GB")) return 2048L * 1024L * 1024L;
@@ -689,6 +707,15 @@ final class AppSettings {
             changed = true;
         }
 
+        Object archive = existing.get(EDITABLE_ARCHIVE_LIMIT);
+        if ("512 MB (Recommended)".equals(archive)) {
+            outUpdates.put(EDITABLE_ARCHIVE_LIMIT, EDITABLE_ARCHIVE_512MB);
+            changed = true;
+        } else if ("2 GB".equals(archive)) {
+            outUpdates.put(EDITABLE_ARCHIVE_LIMIT, EDITABLE_ARCHIVE_2GB);
+            changed = true;
+        }
+
         if (currentVersion >= CURRENT_SETTINGS_VERSION) {
             return changed;
         }
@@ -716,11 +743,6 @@ final class AppSettings {
         // Reset consolidated/obsolete settings to new v2 defaults (§33)
         if (!existing.containsKey(PHOTO_OUTPUT)) {
             outUpdates.put(PHOTO_OUTPUT, PHOTO_OUTPUT_JPEG_ONLY);
-            changed = true;
-        }
-        if (!existing.containsKey(LOCATION) || Boolean.FALSE.equals(existing.get(LOCATION))) {
-            // Migrate legacy false default or strip_geo conflict to v2 GPS-enabled default
-            outUpdates.put(LOCATION, Boolean.TRUE);
             changed = true;
         }
         if (!existing.containsKey(UPDATE_CHANNEL) || UPDATE_CHANNEL_BETA.equals(existing.get(UPDATE_CHANNEL))) {
