@@ -55,6 +55,8 @@ public class PhotoViewerActivity extends Activity {
     private ImageView photoView;
     private ImageView openingThumbnail;
     private boolean openingAnimationFinished;
+    private boolean openingAnimationStarted;
+    private Runnable openingAnimationStarter;
     private boolean openingMediaReady;
     private boolean openingVideoStartPending;
     private FrameLayout videoContainer;
@@ -335,44 +337,82 @@ public class PhotoViewerActivity extends Activity {
             root.getLocationOnScreen(rootPosition);
             float startX = bounds[0] - rootPosition[0];
             float startY = bounds[1] - rootPosition[1];
-            float scale = Math.min((float) root.getWidth() / preview.getWidth(),
-                    (float) root.getHeight() / preview.getHeight());
-            int targetWidth = Math.max(1, Math.round(preview.getWidth() * scale));
-            int targetHeight = Math.max(1, Math.round(preview.getHeight() * scale));
-            float targetX = (root.getWidth() - targetWidth) / 2f;
-            float targetY = (root.getHeight() - targetHeight) / 2f;
             openingThumbnail.setX(startX);
             openingThumbnail.setY(startY);
             openingThumbnail.setVisibility(View.VISIBLE);
-            android.animation.ValueAnimator animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(340);
-            animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
-            animator.addUpdateListener(animation -> {
-                if (openingThumbnail == null) return;
-                float t = (float) animation.getAnimatedValue();
-                FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) openingThumbnail.getLayoutParams();
-                frame.width = Math.max(1, Math.round(bounds[2] + (targetWidth - bounds[2]) * t));
-                frame.height = Math.max(1, Math.round(bounds[3] + (targetHeight - bounds[3]) * t));
-                openingThumbnail.setLayoutParams(frame);
-                openingThumbnail.setX(startX + (targetX - startX) * t);
-                openingThumbnail.setY(startY + (targetY - startY) * t);
-            });
-            animator.addListener(new android.animation.AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(android.animation.Animator animation) {
-                    openingAnimationFinished = true;
-                    startPendingOpeningVideo();
-                    finishOpeningAnimationIfReady();
+            openingAnimationStarter = () -> {
+                if (openingAnimationStarted || openingThumbnail == null || isFinishing() || isDestroyed()) return;
+                openingAnimationStarted = true;
+                int targetWidth;
+                int targetHeight;
+                float targetX;
+                float targetY;
+                if (currentIsVideo && videoPrepared && videoView != null
+                        && videoView.getWidth() > 0 && videoView.getHeight() > 0) {
+                    int[] videoPosition = new int[2];
+                    videoView.getLocationOnScreen(videoPosition);
+                    targetWidth = videoView.getWidth();
+                    targetHeight = videoView.getHeight();
+                    targetX = videoPosition[0] - rootPosition[0];
+                    targetY = videoPosition[1] - rootPosition[1];
+                } else {
+                    float scale = Math.min((float) root.getWidth() / preview.getWidth(),
+                            (float) root.getHeight() / preview.getHeight());
+                    targetWidth = Math.max(1, Math.round(preview.getWidth() * scale));
+                    targetHeight = Math.max(1, Math.round(preview.getHeight() * scale));
+                    targetX = (root.getWidth() - targetWidth) / 2f;
+                    targetY = (root.getHeight() - targetHeight) / 2f;
                 }
-            });
-            animator.start();
-            // Do not leave the preview blocking the viewer if decoding fails or
-            // a device does not report its first rendered video frame.
+                android.animation.ValueAnimator animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                animator.setDuration(340);
+                animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+                animator.addUpdateListener(animation -> {
+                    if (openingThumbnail == null) return;
+                    float t = (float) animation.getAnimatedValue();
+                    FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) openingThumbnail.getLayoutParams();
+                    frame.width = Math.max(1, Math.round(bounds[2] + (targetWidth - bounds[2]) * t));
+                    frame.height = Math.max(1, Math.round(bounds[3] + (targetHeight - bounds[3]) * t));
+                    openingThumbnail.setLayoutParams(frame);
+                    openingThumbnail.setX(startX + (targetX - startX) * t);
+                    openingThumbnail.setY(startY + (targetY - startY) * t);
+                });
+                animator.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(android.animation.Animator animation) {
+                        openingAnimationFinished = true;
+                        startPendingOpeningVideo();
+                        finishOpeningAnimationIfReady();
+                    }
+                });
+                animator.start();
+            };
+            if (!currentIsVideo) {
+                openingAnimationStarter.run();
+            } else if (videoPrepared) {
+                scheduleOpeningVideoAnimation();
+            }
+            // Recover from a failed or unusually slow video decoder.
             mainHandler.postDelayed(() -> {
+                if (openingAnimationStarter != null) openingAnimationStarter.run();
                 openingMediaReady = true;
                 finishOpeningAnimationIfReady();
             }, 3000L);
           }
         });
+    }
+
+    private void scheduleOpeningVideoAnimation() {
+        if (openingAnimationStarter == null || openingAnimationStarted || videoView == null) return;
+        android.view.ViewTreeObserver observer = videoView.getViewTreeObserver();
+        observer.addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                if (videoView == null) return true;
+                android.view.ViewTreeObserver current = videoView.getViewTreeObserver();
+                if (current.isAlive()) current.removeOnPreDrawListener(this);
+                if (openingAnimationStarter != null) openingAnimationStarter.run();
+                return true;
+            }
+        });
+        videoView.invalidate();
     }
 
     private void startPendingOpeningVideo() {
@@ -738,6 +778,7 @@ public class PhotoViewerActivity extends Activity {
             }
             if (openingThumbnail != null) {
                 openingVideoStartPending = true;
+                scheduleOpeningVideoAnimation();
                 startPendingOpeningVideo();
             } else if (viewerActive) {
                 videoView.start();
