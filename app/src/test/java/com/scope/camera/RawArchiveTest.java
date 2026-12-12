@@ -124,6 +124,7 @@ public class RawArchiveTest {
             frame.exposureTimeNs = 10_000_000L;
             frame.sensitivityIso = 200;
             frame.wbGains = new float[]{1.8f, 1.0f, 1.0f, 1.5f};
+            frame.xyzToSensor1 = new float[]{1,0,0,0,1,0,0,0,1};
             frame.rowStride = 4;
             frame.pixelStride = 2;
             java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
@@ -145,6 +146,8 @@ public class RawArchiveTest {
             assertEquals(2, loaded.height);
             assertEquals(90, loaded.orientation);
             assertEquals(200, loaded.sensitivityIso);
+            org.junit.Assert.assertArrayEquals(frame.xyzToSensor1, loaded.xyzToSensor1, 0f);
+            assertEquals(100, loaded.rawBuffer().getShort(0));
 
             // Force target replacement failure by pre-creating target as a non-empty directory.
             File blockedTarget = new File(dir, "BLOCKED.sraw");

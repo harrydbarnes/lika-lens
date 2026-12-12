@@ -36,7 +36,7 @@ import java.util.zip.InflaterInputStream;
 final class RawArchive {
     private static final String TAG = "RawArchive";
     private static final int MAGIC = 0x53524157; // SRAW
-    private static final int VERSION = 5;
+    private static final int VERSION = 6;
     static final long LOW_DISK_HEADROOM_BYTES = 150L * 1024L * 1024L;
     private static final Map<String, Integer> PINNED_KEYS = new HashMap<>();
 
@@ -71,6 +71,7 @@ final class RawArchive {
         float[] wbGains = new float[]{1f, 1f, 1f, 1f};
         float[] neutralPoint = new float[3];
         float[] colorCorrectionTransform;
+        float[] xyzToSensor1, xyzToSensor2;
         float[] sensorToXyz1;
         float[] sensorToXyz2;
         int illuminant1;
@@ -80,6 +81,8 @@ final class RawArchive {
         int lsmRows;
         float[] lsmGains;
         byte[] rawSamples;
+        // Only immutable archive samples can be reused. Never retain a camera Image lease.
+        volatile java.lang.ref.SoftReference<short[]> decodedSamples;
         ByteBuffer captureBuffer;
         int rowStride;
         int pixelStride = 2;
@@ -343,6 +346,8 @@ final class RawArchive {
         frame.wbGains = wb; frame.neutralPoint = neutralValues;
         ColorSpaceTransform cct = result == null ? null : result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
         frame.colorCorrectionTransform = matrix(cct);
+        frame.xyzToSensor1 = inputProfile(characteristics, false);
+        frame.xyzToSensor2 = inputProfile(characteristics, true);
         frame.sensorToXyz1 = toXyz1; frame.sensorToXyz2 = toXyz2;
         frame.illuminant1 = illum1 == null ? 0 : illum1;
         frame.illuminant2 = illum2 == null ? 0 : Byte.toUnsignedInt(illum2);
@@ -413,6 +418,8 @@ final class RawArchive {
                 out.writeFloat(frame.aeCompensationEv);
                 out.writeBoolean(frame.manualExposure);
                 out.writeFloat(frame.previewMidTarget);
+                writeMatrix(out, frame.xyzToSensor1);
+                writeMatrix(out, frame.xyzToSensor2);
 
                 byte[] rowBytes = new byte[width * 2];
                 int srcLimit = source.limit();
@@ -494,6 +501,10 @@ final class RawArchive {
                 frame.manualExposure = in.readBoolean();
                 frame.previewMidTarget = in.readFloat();
             }
+            if (version >= 6) {
+                frame.xyzToSensor1 = readMatrix(in);
+                frame.xyzToSensor2 = readMatrix(in);
+            }
             long bytes = (long) frame.width * frame.height * 2L;
             if (frame.width <= 0 || frame.height <= 0 || bytes > Integer.MAX_VALUE
                     || bytes > Runtime.getRuntime().maxMemory() * .60d) {
@@ -517,6 +528,15 @@ final class RawArchive {
         if (cfa == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG) return new int[]{1, 2, 0, 1}[p];
         if (cfa == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR) return new int[]{2, 1, 1, 0}[p];
         return new int[]{0, 1, 1, 2}[p];
+    }
+
+    private static float[] inputProfile(CameraCharacteristics chars, boolean second) {
+        float[] colour = matrix(chars.get(second ? CameraCharacteristics.SENSOR_COLOR_TRANSFORM2
+                : CameraCharacteristics.SENSOR_COLOR_TRANSFORM1));
+        if (colour == null) return null;
+        float[] calibration = matrix(chars.get(second ? CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM2
+                : CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM1));
+        return calibration == null ? colour : multiply(calibration, colour);
     }
 
     private static float[] profileMatrix(ColorSpaceTransform forward, ColorSpaceTransform color,

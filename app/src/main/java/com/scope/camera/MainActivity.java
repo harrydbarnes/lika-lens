@@ -541,6 +541,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (exposure != null && exposure > 0L && iso != null && iso > 0) {
                 lastMeteredExposureNs = exposure;
                 lastMeteredIso = iso;
+                meterUpdatedAt = SystemClock.elapsedRealtime();
                 if (VideoRecordingCoordinator.canAutoEngage180Shutter(
                         videoMode, video180Active, aeLocked, isVideo180Requested(), manualSupported)) {
                     maybeEngageVideo180FromMetered(exposure, iso);
@@ -661,6 +662,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private volatile int video180Iso = 0;
     private volatile int video180EffectiveFps = 24;
     private volatile boolean video180FallbackNotified = false;
+    private volatile long meterUpdatedAt; // monotonic timestamp of the latest valid exposure pair
     private volatile long lastMeteredExposureNs = 0L;
     private volatile int lastMeteredIso = 0;
     private volatile long lastVideo180StepAt = 0L;
@@ -722,6 +724,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             updateVideo180AutoIsoFromLuma(meanLuma);
         }
     };
+    private final SceneMotion sceneMotion = new SceneMotion();
+    private final int[] motionPixels = new int[64 * 48];
     private final Runnable exposureAidsSampler = new Runnable() {
         @Override public void run() {
             final TextureView tv = textureView;
@@ -735,8 +739,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 final boolean wantPalm = prefPalmTimer
                         && !videoMode && !videoState.isRecordingOrPaused() && !stillCaptureState.isBusy();
                 final boolean want180Luma = videoMode && video180Active && !aeLocked && isVideo180Requested();
-                if (!wantHist && !wantZebra && !wantPeak && !wantDirty && !wantPalm && !want180Luma) {
-                    tv.postDelayed(this, 1000L);
+                final boolean track = !videoMode && lastMeteredExposureNs > 10_000_000L && !stillCaptureState.isBusy();
+                if (!track && !wantHist && !wantZebra && !wantPeak && !wantDirty && !wantPalm && !want180Luma) {
+                    tv.postDelayed(this, 300L);
                     return;
                 }
                 if (exposureAidBusy.compareAndSet(false, true)) {
@@ -747,6 +752,16 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         Log.w(TAG, "Failed to sample texture for exposure aids", t);
                     }
                     if (sample != null) {
+                        if (track && sample.getWidth() == 64 && sample.getHeight() == 48) {
+                            sample.getPixels(motionPixels, 0, 64, 0, 0, 64, 48);
+                            sceneMotion.sample(motionPixels, SystemClock.elapsedRealtime());
+                        }
+                        if (!wantHist && !wantZebra && !wantPeak && !wantDirty && !wantPalm && !want180Luma) {
+                            sample.recycle();
+                            exposureAidBusy.set(false);
+                            tv.postDelayed(this, 150L);
+                            return;
+                        }
                         final Bitmap sampleRef = sample;
                         final int sampleW = sampleRef.getWidth();
                         final int sampleH = sampleRef.getHeight();
@@ -771,7 +786,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
                 long nextDelay = (wantHist || wantZebra || wantPeak || wantPalm) ? 120L
-                        : want180Luma ? 320L : 2000L;
+                        : track ? 150L : want180Luma ? 320L : 2000L;
                 tv.postDelayed(this, nextDelay);
                 return;
             }
@@ -1126,7 +1141,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             videoRecoveryDialog.dismiss();
             videoRecoveryDialog = null;
         }
-        gesture.cancel();motion.reset();exposureAidsAnalyzer.resetDetectors();
+        gesture.cancel();motion.reset();sceneMotion.reset();exposureAidsAnalyzer.resetDetectors();
         videoLock.cancelHold();
         if(videoState.isQuickTake()) videoState.cancelPermissionPending();
         volumeKeyHandler.removeCallbacks(volumeQuickTakeRunnable);
@@ -4052,6 +4067,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         for (String key : AppSettings.getAdjustControls(this)) {
             if (AppSettings.EXPOSURE.equals(key)) {
                 addQuickSlider("Exposure trim", AppSettings.EXPOSURE, -20, 20, AppSettings.DEFAULT_EXPOSURE);
+            } else if (AppSettings.TINT.equals(key)) {
+                addQuickSlider("Tint", AppSettings.TINT, -50, 50, 0);
             } else if (AppSettings.WARMTH.equals(key)) {
                 addQuickSlider("Warmth shift", AppSettings.WARMTH, 0, 100, AppSettings.DEFAULT_WARMTH);
             } else if (AppSettings.HIGHLIGHTS.equals(key)) {
@@ -4230,6 +4247,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void updateQuickValue(TextView value, String key, int number) {
         if (AppSettings.EXPOSURE.equals(key)) value.setText(String.format(Locale.US, "%+.1f EV", number / 10f));
+        else if (AppSettings.TINT.equals(key)) value.setText(LookRecipeControl.formatValue(LookRecipeControl.TYPE_TINT, number));
         else if (AppSettings.WARMTH.equals(key)) value.setText(number == 50 ? "0" : number > 50 ? "WARM +" + (number - 50) : "COOL " + (50 - number));
         else value.setText(number + "%");
     }
@@ -4276,6 +4294,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 .putString(AppSettings.HIGHLIGHT_RECOVERY, AppSettings.HL_REC_AUTO)
                 .putString(AppSettings.SKIN_PROTECTION_MODE, AppSettings.OVERRIDE_AUTO)
                 .putString(AppSettings.SMART_VIBRANCE_MODE, AppSettings.OVERRIDE_AUTO)
+                .putInt(AppSettings.TINT, 0)
                 .putInt(AppSettings.WHITE_BALANCE, 0)
                 .putString(AppSettings.WHITE_BALANCE_MODE, "Auto · as shot")
                 .apply();
@@ -5245,7 +5264,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void createPreviewSession(boolean seamless) {
         if (!seamless) {
-            previewColourMetadata = null;
+            sceneMotion.reset(); previewColourMetadata = null;
         }
         lastPreviewMetadataAt = 0L;
         if (cameraDevice == null || textureView == null || !textureView.isAvailable()) return;
@@ -5436,7 +5455,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void closeSessionOnly() {
         sessionEpoch.invalidate();
-        previewColourMetadata = null;
+        sceneMotion.reset(); previewColourMetadata = null;
         lastPreviewMetadataAt = 0L;
         if (captureSession != null) { captureSession.close(); captureSession = null; }
         if (previewSurface != null) { previewSurface.release(); previewSurface = null; }
@@ -6169,21 +6188,31 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             boolean rawCapture = useRawForThisCamera && rawReader != null;
             Surface target = rawCapture ? rawReader.getSurface() : jpegReader.getSurface();
             String astroSetting = AppSettings.get(this, AppSettings.ASTROPHOTOGRAPHY, "Auto (when stationary at night)");
-            RawArchive.Frame meteredPreview = previewColourMetadata;
-            long meteredExposure = meteredPreview == null ? 0L : meteredPreview.exposureTimeNs;
-            int meteredIso = meteredPreview == null ? 0 : meteredPreview.sensitivityIso;
+            long meteredExposure = lastMeteredExposureNs;
+            int meteredIso = lastMeteredIso;
             boolean manualExposure = AppSettings.get(this, AppSettings.EXPOSURE_MODE, "Auto exposure").startsWith("Manual");
             String flashMode = AppSettings.get(this, AppSettings.FLASH, "Off");
             boolean isAstro = CameraExposureHelper.shouldUseNightIntegration(
-                    astroSetting, motion.stationary(), manualExposure, meteredExposure, meteredIso, flashMode);
+                    astroSetting, motion.stationary() && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.STILL, manualExposure, meteredExposure, meteredIso, flashMode);
             final int capturedOrientation = jpegOrientation();
             RawDeveloper.Look captureLook = RawDeveloper.Look.fromPreferences(this);
             captureLook.flipHorizontal = isFrontCamera() && AppSettings.getBoolean(this, AppSettings.MIRROR_FRONT, true);
             CaptureRecipe recipe = new CaptureRecipe(characteristics, capturedOrientation, captureLook,
                     AppSettings.get(this, AppSettings.PHOTO_OUTPUT, AppSettings.PHOTO_OUTPUT_JPEG_ONLY),
                     samplePreviewMidTarget());
-            if (isAstro) {
-                performNightBurstCapture(target, rawCapture, recipe, astroSetting, meteredExposure, meteredIso);
+            if (!astroSetting.startsWith("Always") && (aeLocked || SystemClock.elapsedRealtime() - meterUpdatedAt > 300))
+                isAstro = false;
+            boolean handheld = rawCapture && manualSupported && !manualExposure && !aeLocked
+                    && captureLook.easyMode && "Off".equals(flashMode) && astroSetting.startsWith("Auto")
+                    && characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) != null
+                    && characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) != null
+                    && !isAstro && meteredIso >= 640 && meteredExposure >= 12_000_000L
+                    && meteredExposure <= 40_000_000L && deviceStabilityScore < 1.5f
+                    && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.STILL
+                    && SystemClock.elapsedRealtime() - meterUpdatedAt <= 300
+                    && !AppSettings.isDngOnly(recipe.photoOutput);
+            if (isAstro || handheld) {
+                performNightBurstCapture(target, rawCapture, recipe, astroSetting, meteredExposure, meteredIso, handheld);
                 return;
             }
             CaptureRequest.Builder still = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
@@ -6192,6 +6221,19 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             still.set(CaptureRequest.JPEG_ORIENTATION, capturedOrientation);
             setFocusMode(still);
             setFlash(still, false);
+            if (rawCapture && manualSupported && !manualExposure && !aeLocked && "Off".equals(flashMode)
+                    && SystemClock.elapsedRealtime() - meterUpdatedAt <= 300
+                    && captureLook.easyMode && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.MOVING) {
+                Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                Range<Integer> sensitivities = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                long[] action = times == null || sensitivities == null ? null :
+                        SceneMotion.action(meteredExposure, meteredIso, times.getLower(), sensitivities.getUpper());
+                if (action != null && times.contains(action[0]) && sensitivities.contains((int) action[1])) {
+                    still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                    still.set(CaptureRequest.SENSOR_EXPOSURE_TIME, action[0]);
+                    still.set(CaptureRequest.SENSOR_SENSITIVITY, (int) action[1]);
+                }
+            }
             applyOpticalSettings(still, false);
             if (!isManualFocusActive() && focusMode != FocusMode.LOCKED
                     && AppSettings.get(this, AppSettings.FOCUS_MODE, AppSettings.FOCUS_CONTINUOUS).startsWith("Single")) {
@@ -6247,14 +6289,14 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void performNightBurstCapture(Surface target, boolean rawCapture, CaptureRecipe recipe,
-                                          String astroSetting, long meteredExposure, int meteredIso)
+                                          String astroSetting, long meteredExposure, int meteredIso, boolean handheld)
             throws CameraAccessException {
         Range<Long> expRange = characteristics == null ? null : characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> sensRange = characteristics == null ? null : characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         long targetExp = 0L;
         int targetIso = 0;
         int frameCount = CameraExposureHelper.NIGHT_STACK_FRAME_COUNT;
-        boolean lockManual = expRange != null && sensRange != null;
+        boolean lockManual = manualSupported && expRange != null && sensRange != null;
         if (lockManual) {
             long[] params = CameraExposureHelper.computeNightStackParameters(
                     astroSetting, meteredExposure, meteredIso,
@@ -6263,6 +6305,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             targetExp = params[0];
             targetIso = (int) params[1];
             frameCount = (int) params[2];
+            if (rawCapture && !astroSetting.startsWith("Always") && meteredExposure > 0 && meteredIso > 0) {
+                // A short reference protects a subject that starts moving after shutter press.
+                targetExp = expRange.clamp(meteredExposure);
+                targetIso = sensRange.clamp(meteredIso);
+                frameCount = handheld ? 2 : 3;
+            }
         }
 
         boolean singleAf = !isManualFocusActive() && focusMode != FocusMode.LOCKED
@@ -6310,7 +6358,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 : String.format(Locale.US, "✨ Stacking %d night frames…", frameCount);
         runOnUiThread(() -> {
             updateGalleryProcessingUi();
-            showMessage(toastMsg);
+            if (!handheld) showMessage(toastMsg);
         });
 
         captureSession.captureBurst(burstRequests, new CameraCaptureSession.CaptureCallback() {
@@ -6779,6 +6827,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 .putInt(AppSettings.COLOR_NR, Math.round(look.chromaNr * 100f))
                 .putInt(AppSettings.VIGNETTE, Math.round(look.vignette * 100f))
                 .putInt(AppSettings.LUT_INTENSITY, Math.max(0, Math.min(100, Math.round(look.lutIntensity * 100f))))
+                .putInt(AppSettings.TINT, look.tint)
                 .putInt(AppSettings.WHITE_BALANCE, wbKelvin)
                 .putString(AppSettings.WHITE_BALANCE_MODE, AppSettings.formatWhiteBalanceMode(wbKelvin))
                 .apply();
@@ -7199,6 +7248,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
 
         // Legacy devices retain a matrix approximation; honour the actual LUT strength.
+        if (look.tint != 0 && !brain.startsWith("MONO")) {
+            float t = look.tint / 1000f;
+            concatLegacyMatrix(1f + t, 0, 0, 0, 0, 1f - .4f * t, 0, 0, 0, 0, 1f + t, 0);
+        }
         legacyBeforeLutCm.set(cm);
         // Apply active 3D LUT matrix in viewfinder
         if (LutManager.LUT_PORTRA.equalsIgnoreCase(activeLut)) {
@@ -7260,7 +7313,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean manualExposure = AppSettings.get(this, AppSettings.EXPOSURE_MODE, "Auto exposure").startsWith("Manual");
         String flashMode = AppSettings.get(this, AppSettings.FLASH, "Off");
         return CameraExposureHelper.shouldUseNightIntegration(
-                astroSetting, motion.stationary(), manualExposure, meteredExposure, meteredIso, flashMode);
+                astroSetting, motion.stationary() && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.STILL, manualExposure, meteredExposure, meteredIso, flashMode);
     }
 
     private void updateContextualStatus() {
@@ -7296,6 +7349,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         String grainStruct = AppSettings.get(this, AppSettings.GRAIN_STRUCTURE, AppSettings.GRAIN_STRUCTURE_CHOICES[0]);
         if ("Monochrome".equals(grainStruct)) grainStruct = AppSettings.GRAIN_STRUCTURE_CHOICES[0];
         return AppSettings.getInt(this, AppSettings.EXPOSURE, AppSettings.DEFAULT_EXPOSURE) != AppSettings.DEFAULT_EXPOSURE
+                || AppSettings.getInt(this, AppSettings.TINT, 0) != 0
                 || AppSettings.getInt(this, AppSettings.WARMTH, AppSettings.DEFAULT_WARMTH) != AppSettings.DEFAULT_WARMTH
                 || AppSettings.getInt(this, AppSettings.CONTRAST, AppSettings.DEFAULT_CONTRAST) != AppSettings.DEFAULT_CONTRAST
                 || AppSettings.getInt(this, AppSettings.PIVOT, AppSettings.DEFAULT_PIVOT) != AppSettings.DEFAULT_PIVOT
@@ -7320,6 +7374,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         if (look == null) return false;
         String grainStruct = "Monochrome".equals(look.grainStructure) ? AppSettings.GRAIN_STRUCTURE_CHOICES[0] : look.grainStructure;
         return Math.round(look.exposureEv * 10f) != AppSettings.DEFAULT_EXPOSURE
+                || look.tint != 0
                 || Math.round(look.warmth * 50f + 50f) != AppSettings.DEFAULT_WARMTH
                 || Math.round(look.contrast * 100f) != AppSettings.DEFAULT_CONTRAST
                 || Math.round(look.pivot * 100f) != AppSettings.DEFAULT_PIVOT

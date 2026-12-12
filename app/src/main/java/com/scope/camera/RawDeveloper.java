@@ -27,6 +27,7 @@ final class RawDeveloper {
         String brain = "LIKA / FILM";
         String grainStructure = "Fine · 35 mm";
         int whiteBalanceKelvin;
+        int tint;
         float exposureEv;
         float warmth;
         float contrast = 1.12f;
@@ -62,6 +63,7 @@ final class RawDeveloper {
         static Look fromPreferences(Context context) {
             Look look = new Look();
             look.brain = AppSettings.brain(context);
+            look.tint = Math.max(-50, Math.min(50, AppSettings.getInt(context, AppSettings.TINT, 0)));
             look.whiteBalanceKelvin = AppSettings.resolveWhiteBalanceKelvin(context);
             look.exposureEv = AppSettings.getInt(context, AppSettings.EXPOSURE, AppSettings.DEFAULT_EXPOSURE) / 10f;
             look.warmth = (AppSettings.getInt(context, AppSettings.WARMTH, AppSettings.DEFAULT_WARMTH) - 50) / 50f;
@@ -102,6 +104,7 @@ final class RawDeveloper {
         Look copy() {
             Look c = new Look();
             c.brain = brain; c.grainStructure = grainStructure;
+            c.tint = tint;
             c.whiteBalanceKelvin = whiteBalanceKelvin; c.exposureEv = exposureEv; c.warmth = warmth;
             c.contrast = contrast; c.pivot = pivot; c.saturation = saturation; c.colorRollOff = colorRollOff;
             c.highlights = highlights; c.shadows = shadows; c.grain = grain;
@@ -133,6 +136,7 @@ final class RawDeveloper {
                 JSONObject o = new JSONObject();
                 o.put("brain", brain);
                 o.put("grainStructure", grainStructure);
+                o.put("tint", tint);
                 o.put("whiteBalanceKelvin", whiteBalanceKelvin);
                 o.put("exposureEv", (double) exposureEv);
                 o.put("warmth", (double) warmth);
@@ -181,6 +185,7 @@ final class RawDeveloper {
                     String gs = o.getString("grainStructure");
                     look.grainStructure = "Monochrome".equals(gs) ? AppSettings.GRAIN_STRUCTURE_CHOICES[0] : gs;
                 }
+                look.tint = Math.max(-50, Math.min(50, o.optInt("tint", 0)));
                 if (o.has("whiteBalanceKelvin")) look.whiteBalanceKelvin = o.getInt("whiteBalanceKelvin");
                 if (o.has("exposureEv")) look.exposureEv = (float) o.getDouble("exposureEv");
                 if (o.has("warmth")) look.warmth = (float) o.getDouble("warmth");
@@ -291,6 +296,9 @@ final class RawDeveloper {
         final float lutIntensity;
         final float exposureScale;
         final float displayWbShift;
+        final float tintRB, tintG;
+        boolean highPrecision;
+        SceneLight light;
         final float[] toneLut;
 
         PreparedLook(Look look, RawArchive.Frame frame, LutManager.Lut3D lut) {
@@ -309,8 +317,10 @@ final class RawDeveloper {
                     && this.look.colorSpace != null
                     && this.look.colorSpace.contains("Display P3");
             this.exposureScale = (float) Math.pow(2.0, this.look.exposureEv);
-            this.displayWbShift = this.look.whiteBalanceKelvin <= 0 ? 1f
-                    : (float) Math.sqrt(clamp(this.look.whiteBalanceKelvin / 5600f, .55f, 1.45f));
+            this.displayWbShift = temperatureShift(frame, this.look.whiteBalanceKelvin);
+            float green = (float)Math.pow(2, -clamp(this.look.tint, -50, 50) / 160f);
+            this.tintRB = 1f / (.2848f + .7152f * green);
+            this.tintG = green * tintRB;
             String brain = this.look.brain == null ? "LIKA / FILM" : this.look.brain;
             if (brain.startsWith("MONO")) {
                 this.brainId = BRAIN_ID_MONO;
@@ -545,7 +555,7 @@ final class RawDeveloper {
                 if (frame.sensitivityIso < 100) {
                     gAmt *= 0.75f;
                 } else if (frame.sensitivityIso > 800) {
-                    gAmt *= 0.65f;
+                    gAmt *= .65f - .25f * smoothstep(800f, 4800f, frame.sensitivityIso);
                 }
             }
             if (push1) gAmt = clamp(gAmt * 1.35f + 0.04f, 0f, 1f);
@@ -693,6 +703,11 @@ final class RawDeveloper {
 
     private static short[] extractRawShorts(RawArchive.Frame frame, ByteBuffer raw) {
         int width = frame.width, height = frame.height;
+        java.lang.ref.SoftReference<short[]> cached = frame.decodedSamples;
+        if (frame.rawSamples != null && cached != null) {
+            short[] existing = cached.get();
+            if (existing != null && existing.length == width * height) return existing;
+        }
         short[] rawShorts = new short[width * height];
         int totalBytes = width * height * 2;
         if (frame.rawSamples != null && raw.limit() >= totalBytes) {
@@ -723,6 +738,8 @@ final class RawDeveloper {
                 }
             }
         }
+        if (frame.rawSamples != null && totalBytes <= Runtime.getRuntime().maxMemory() / 8)
+            frame.decodedSamples = new java.lang.ref.SoftReference<>(rawShorts);
         return rawShorts;
     }
 
@@ -812,6 +829,7 @@ final class RawDeveloper {
                                         float[] localGainGrid, int lgW, int lgH,
                                         int ox, int oy, int outW, int outH, float nySq,
                                         float vigAmount, PreparedLook prep, int seed) {
+        if (prep.light != null) prep.light.record(ox, oy, lr, lg, lb);
         if (localGainGrid != null) {
             float lgain = sampleLocalGain(localGainGrid, lgW, lgH, ox, oy, outW, outH);
             if (lgain > 1.0f) {
@@ -827,7 +845,7 @@ final class RawDeveloper {
         if (vigAmount > 0f) {
             float nx = outW <= 1 ? 0f : ox / (float) (outW - 1) * 2f - 1f;
             float falloff = Math.max(.72f, 1f - vigAmount * .18f * (nx * nx + nySq));
-            color = scaleColor(color, falloff);
+            color = pack10(red(color) * falloff, green(color) * falloff, blue(color) * falloff);
         }
         return color;
     }
@@ -900,6 +918,10 @@ final class RawDeveloper {
     }
 
     static int[] developFromLinearPixels(LinearSceneCache scene, Look look) {
+        return developFromLinearPixels(scene, look, null);
+    }
+
+    private static int[] developFromLinearPixels(LinearSceneCache scene, Look look, SceneLight[] result) {
         if (scene == null) return null;
         if (look == null) look = new Look();
         final int outW = scene.outW, outH = scene.outH;
@@ -909,6 +931,9 @@ final class RawDeveloper {
         final LutManager.Lut3D lut = (look.lutName != null && !look.lutName.equals("None") && look.lutIntensity > 0.001f)
                 ? LutManager.get(look.lutName) : null;
         final PreparedLook prep = new PreparedLook(look, scene.frame, lut);
+        prep.highPrecision = true;
+        if (look.halation > 0f || (result != null && look.ultraHdr)) prep.light = new SceneLight(outW, outH);
+        if (result != null) result[0] = prep.light;
         final int lgW = look.easyMode && !scene.frame.manualExposure ? Math.min(48, Math.max(4, outW)) : 0;
         final int lgH = look.easyMode && !scene.frame.manualExposure ? Math.min(36, Math.max(4, outH)) : 0;
         final float[] localGainGrid = lgW > 0
@@ -938,8 +963,9 @@ final class RawDeveloper {
     static Bitmap developFromLinear(LinearSceneCache scene, Look look) {
         if (scene == null) return null;
         if (look == null) look = new Look();
-        int[] pixels = developFromLinearPixels(scene, look);
-        return finishBitmap(pixels, scene.outW, scene.outH, look, scene.frame);
+        SceneLight[] result = new SceneLight[1];
+        int[] pixels = developFromLinearPixels(scene, look, result);
+        return finishBitmap(pixels, scene.outW, scene.outH, look, scene.frame, result[0]);
     }
 
     static int[] developPixels(RawArchive.Frame frame, Look look, int maxDimension) {
@@ -947,6 +973,10 @@ final class RawDeveloper {
     }
 
     static int[] developPixels(RawArchive.Frame frame, Look look, int maxDimension, int[] outSize) {
+        return developPixels(frame, look, maxDimension, outSize, null);
+    }
+
+    private static int[] developPixels(RawArchive.Frame frame, Look look, int maxDimension, int[] outSize, SceneLight[] result) {
         if (frame == null || (frame.rawSamples == null && frame.captureBuffer == null)) return null;
         if (look == null) look = new Look();
         final int width = frame.width, height = frame.height;
@@ -970,6 +1000,9 @@ final class RawDeveloper {
         final LutManager.Lut3D lut = (look.lutName != null && !look.lutName.equals("None") && look.lutIntensity > 0.001f)
                 ? LutManager.get(look.lutName) : null;
         final PreparedLook prep = new PreparedLook(look, frame, lut);
+        prep.highPrecision = true;
+        if (look.halation > 0f || (result != null && look.ultraHdr)) prep.light = new SceneLight(outW, outH);
+        if (result != null) result[0] = prep.light;
         final int[] allPixels = demosaicAndGradePixels(
                 frame, look, prep, orientation, crop, cropWidth, cropHeight, step, outW, outH, seed);
 
@@ -1036,9 +1069,10 @@ final class RawDeveloper {
         if (frame == null || (frame.rawSamples == null && frame.captureBuffer == null)) return null;
         if (look == null) look = new Look();
         int[] outSize = new int[2];
-        int[] allPixels = developPixels(frame, look, maxDimension, outSize);
+        SceneLight[] result = new SceneLight[1];
+        int[] allPixels = developPixels(frame, look, maxDimension, outSize, result);
         if (allPixels == null) return null;
-        return finishBitmap(allPixels, outSize[0], outSize[1], look, frame);
+        return finishBitmap(allPixels, outSize[0], outSize[1], look, frame, result[0]);
     }
 
     private static void applyPostGradeEffects(int[] pixels, int outW, int outH, Look look,
@@ -1048,20 +1082,32 @@ final class RawDeveloper {
         if (look.halation > 0f) {
             applyHalation(pixels, outW, outH, look.halation,
                     look.aspectRatio != null ? look.aspectRatio : (frame != null ? frame.aspectRatio : null),
-                    prep.brainId);
+                    prep.brainId, prep.light);
         }
-        if (look.sharpening > 0f) applySharpen(pixels, outW, outH, Math.min(.18f, look.sharpening * .18f));
+        if (look.sharpening > 0f) {
+            float confidence = look.easyMode && frame != null ? shadowRecoveryConfidence(frame.sensitivityIso) : 1f;
+            applySharpen(pixels, outW, outH, Math.min(.18f, look.sharpening * .18f) * confidence);
+        }
         applyFilmGrain(pixels, outW, outH, prep, seed);
+        if (prep.highPrecision) {
+            java.util.stream.IntStream.range(0, outH).parallel().forEach(y -> {
+                for (int x = 0, i = y * outW; x < outW; x++, i++) {
+                    int c = pixels[i];
+                    float d = hashNoise(x, y, seed ^ 0x3a19) * .45f;
+                    pixels[i] = repack(-1, red(c) + d, green(c) + d, blue(c) + d);
+                }
+            });
+        }
     }
 
-    private static Bitmap finishBitmap(int[] pixels, int outW, int outH, Look look, RawArchive.Frame frame) {
+    private static Bitmap finishBitmap(int[] pixels, int outW, int outH, Look look, RawArchive.Frame frame, SceneLight light) {
         boolean hasBorder = look.frameBorder != null && !look.frameBorder.startsWith("None");
-        Bitmap bitmap = createColorSpaceAwareBitmap(pixels, outW, outH, look, !hasBorder);
+        Bitmap bitmap = createColorSpaceAwareBitmap(pixels, outW, outH, look, !hasBorder, light);
         if (hasBorder) {
             int[] pad = borderPadding(outW, outH, look);
             bitmap = applyFrameBorder(bitmap, look, frame);
             if (look.ultraHdr && android.os.Build.VERSION.SDK_INT >= 34 && bitmap != null) {
-                attachUltraHdrGainmap(bitmap, pixels, outW, outH, look,
+                attachUltraHdrGainmap(bitmap, pixels, outW, outH, look, light,
                         pad[0], pad[1], outW + pad[0] * 2, outH + pad[1] + pad[2]);
             }
         }
@@ -1072,10 +1118,10 @@ final class RawDeveloper {
                                        PreparedLook prep, RawArchive.Frame frame, int seed,
                                        float effectiveChromaNr) {
         applyPostGradeEffects(pixels, outW, outH, look, prep, frame, seed, effectiveChromaNr);
-        return finishBitmap(pixels, outW, outH, look, frame);
+        return finishBitmap(pixels, outW, outH, look, frame, null);
     }
 
-    private static Bitmap createColorSpaceAwareBitmap(int[] pixels, int w, int h, Look look, boolean attachHdr) {
+    private static Bitmap createColorSpaceAwareBitmap(int[] pixels, int w, int h, Look look, boolean attachHdr, SceneLight light) {
         String colorSpace = look != null ? look.colorSpace : null;
         Bitmap bmp = null;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
@@ -1083,17 +1129,36 @@ final class RawDeveloper {
             try {
                 android.graphics.ColorSpace p3 = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.DISPLAY_P3);
                 if (p3 != null) {
-                    bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888, false, p3);
-                    bmp.setPixels(pixels, 0, w, 0, 0, w, h);
+                    // The components have already been transformed into Display P3.
+                    // setPixels on a P3 bitmap would interpret them as sRGB and convert again.
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+                        bmp.setColorSpace(p3);
+                    } else {
+                        bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888, false, p3);
+                        for (int i = 0; i < pixels.length; i++) {
+                            int c = pixels[i];
+                            pixels[i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                        }
+                        try {
+                            bmp.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels));
+                        } finally {
+                            for (int i = 0; i < pixels.length; i++) {
+                                int c = pixels[i];
+                                pixels[i] = (c & 0xff00ff00) | ((c & 255) << 16) | ((c >>> 16) & 255);
+                            }
+                        }
+                    }
                 }
-            } catch (Throwable ignored) {
+            } catch (RuntimeException error) {
+                bmp = null;
             }
         }
         if (bmp == null) {
             bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
         }
         if (attachHdr && look != null && look.ultraHdr && android.os.Build.VERSION.SDK_INT >= 34) {
-            attachUltraHdrGainmap(bmp, pixels, w, h, look, 0, 0, w, h);
+            attachUltraHdrGainmap(bmp, pixels, w, h, look, light, 0, 0, w, h);
         }
         return bmp;
     }
@@ -1102,7 +1167,7 @@ final class RawDeveloper {
      * Generates and attaches an ISO 21496-1 Ultra HDR Gainmap on Android 14+ (API 34+) so bright
      * film highlights and warm halation blooms radiate with true optical HDR headroom on OLED displays.
      */
-    private static void attachUltraHdrGainmap(Bitmap bmp, int[] pixels, int w, int h, Look look,
+    private static void attachUltraHdrGainmap(Bitmap bmp, int[] pixels, int w, int h, Look look, SceneLight light,
                                               int padLeft, int padTop, int targetW, int targetH) {
         if (bmp == null || pixels == null || w < 8 || h < 8) return;
         if (android.os.Build.VERSION.SDK_INT < 34) return;
@@ -1116,7 +1181,7 @@ final class RawDeveloper {
             int gy0 = Math.max(0, (padTop * gh + targetH / 2) / targetH);
             int gxEnd = Math.min(gw, gx0 + photoGw);
             int gyEnd = Math.min(gh, gy0 + photoGh);
-            float halBoost = 1.0f + clamp(look.halation, 0f, 1f) * 0.40f;
+            float halBoost /* display fallback only */ = 1.0f + clamp(look.halation, 0f, 1f) * 0.40f;
             for (int gy = gy0; gy < gyEnd; gy++) {
                 int sy = Math.min(h - 1, ((gy - gy0) * h) / Math.max(1, photoGh));
                 int rowOff = sy * w;
@@ -1131,7 +1196,7 @@ final class RawDeveloper {
                     float peak = Math.max(r, Math.max(g, b)) * 0.003921569f;
                     float sig = luma * 0.65f + peak * 0.35f;
                     float lift = smoothstep(0.66f, 0.99f, sig);
-                    gainField[gRowOff + gx] = clamp(lift * (0.45f + 0.55f * lift) * halBoost, 0f, 1f);
+                    gainField[gRowOff + gx] = light != null ? light.gain(sx, sy, sig) : clamp(lift * (0.45f + 0.55f * lift) * halBoost, 0f, 1f);
                 }
             }
             if (gw >= 8 && gh >= 8) {
@@ -1139,14 +1204,15 @@ final class RawDeveloper {
                 blur(gainField, tmp, gw, gh, true);
                 blur(tmp, gainField, gw, gh, false);
             }
-            byte[] gainBytes = new byte[gw * gh];
+            Bitmap gainBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ALPHA_8);
+            int stride = gainBmp.getRowBytes();
+            byte[] gainBytes = new byte[stride * gh];
             for (int gy = gy0; gy < gyEnd; gy++) {
                 int gRowOff = gy * gw;
                 for (int gx = gx0; gx < gxEnd; gx++) {
-                    gainBytes[gRowOff + gx] = (byte) Math.min(255, Math.max(0, Math.round(clamp(gainField[gRowOff + gx], 0f, 1f) * 255f)));
+                    gainBytes[gy * stride + gx] = (byte) Math.min(255, Math.max(0, Math.round(clamp(gainField[gRowOff + gx], 0f, 1f) * 255f)));
                 }
             }
-            Bitmap gainBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ALPHA_8);
             gainBmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(gainBytes));
             android.graphics.Gainmap gainmap = new android.graphics.Gainmap(gainBmp);
             float maxHdrRatio = 2.35f;
@@ -1284,6 +1350,8 @@ final class RawDeveloper {
         float ambWarmth = computeAmbientWarmth(l, frame, fluo);
         return new StringBuilder(192)
                 .append(l.brain).append('|')
+                .append(l.tint).append('|')
+                .append(l.whiteBalanceKelvin > 0 ? temperatureShift(frame, l.whiteBalanceKelvin) : 1f).append('|')
                 .append(l.whiteBalanceKelvin).append('|')
                 .append(l.exposureEv).append('|')
                 .append(l.warmth).append('|')
@@ -1380,7 +1448,7 @@ final class RawDeveloper {
             float fyCoarse = y * invCoarse;
             for (int x = 0; x < w; x++) {
                 int c = pixels[rowOff + x];
-                int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+                float r = red(c), g = green(c), b = blue(c);
                 float lightness = (.2126f * r + .7152f * g + .0722f * b) * 0.003921569f;
                 float fine = grainNoise(x * invFine, fyFine, seed);
                 float coarse = grainNoise(x * invCoarse, fyCoarse, seedCoarse);
@@ -1390,8 +1458,7 @@ final class RawDeveloper {
                     float hlTaper = 1f - 0.50f * smoothstep(0.80f, 0.99f, lightness);
                     texture *= (.38f + .62f * 4f * lightness * (1f - lightness)) * hlTaper;
                 }
-                pixels[rowOff + x] = 0xff000000 | (clamp255(r + texture) << 16)
-                        | (clamp255(g + texture) << 8) | clamp255(b + texture);
+                pixels[rowOff + x] = repack(c, r + texture, g + texture, b + texture);
             }
         });
     }
@@ -1654,13 +1721,59 @@ final class RawDeveloper {
         return clamp(norm, 0f, 4f);
     }
 
+    // Relative correction from the recorded AWB. Quantise the estimated white point
+    // to keep preview table caching stable under small metering fluctuations.
+    static float temperatureShift(RawArchive.Frame frame, int kelvin) {
+        if (kelvin <= 0) return 1f;
+        float base = 5600f;
+        if (frame != null && frame.wbGains != null && frame.wbGains.length >= 4) {
+            float red = frame.wbGains[0], blue = frame.wbGains[3];
+            if (red > 0 && blue > 0 && Float.isFinite(red) && Float.isFinite(blue)) {
+                float estimate = 5500f * (float)Math.pow(red / blue, .65);
+                base = 100f * Math.round(clamp(estimate, 2800f, 8500f) / 100f);
+            }
+        }
+        return (float)Math.sqrt(clamp(kelvin / base, .45f, 2.2f));
+    }
+
+    // Approximate Planckian locus in CIE xy for the editor's Kelvin range.
+    // The input profiles map XYZ directly into this camera's unbalanced sensor space.
+    static float[] calibratedWhite(RawArchive.Frame frame, int kelvin) {
+        if (kelvin < 2500 || kelvin > 10000) return null;
+        float[] m = frame.xyzToSensor1, second = frame.xyzToSensor2;
+        if (m == null) m = second;
+        if (m == null || m.length != 9) return null;
+        if (second != null && second.length == 9 && frame.illuminant1 != 0 && frame.illuminant2 != 0) {
+            float a = 1f / illuminantKelvin(frame.illuminant1), b = 1f / illuminantKelvin(frame.illuminant2);
+            if (a != b) m = blend(m, second, clamp((1f / kelvin - a) / (b - a), 0f, 1f));
+        }
+        double k = 1000.0 / kelvin;
+        double x = kelvin <= 4000 ? ((-.2661239*k - .2343589)*k + .8776956)*k + .179910
+                : ((-3.0258469*k + 2.1070379)*k + .2226347)*k + .240390;
+        double y = kelvin <= 4000 ? ((-.9549476*x - 1.37418593)*x + 2.09137015)*x - .16748867
+                : ((3.081758*x - 5.8733867)*x + 3.75112997)*x - .37001483;
+        float[] white = new float[3];
+        for (int i = 0; i < 3; i++) {
+            int j = 3*i;
+            white[i] = (float)((m[j]*x + m[j+1]*y + m[j+2]*(1-x-y)) / y);
+            if (!Float.isFinite(white[i]) || white[i] <= .01f) return null;
+        }
+        return white;
+    }
+
     private static float[] whiteBalanceGains(RawArchive.Frame frame, int kelvin) {
         float[] gains = frame.wbGains == null ? new float[]{1f, 1f, 1f, 1f} : frame.wbGains.clone();
         if (kelvin > 0) {
-            float ratio = clamp(kelvin / 5600f, .55f, 1.45f);
-            float tintShift = (float) Math.pow(ratio, .5);
-            gains[0] *= tintShift;
-            gains[3] /= tintShift;
+            float[] target = calibratedWhite(frame, kelvin);
+            if (target != null) {
+                float greenMean = (gains[1] + gains[2]) * .5f;
+                gains[0] = greenMean * target[1] / target[0];
+                gains[3] = greenMean * target[1] / target[2];
+            } else {
+                float shift = temperatureShift(frame, kelvin);
+                gains[0] *= shift;
+                gains[3] /= shift;
+            }
         }
         float green = Math.max(.01f, (gains[1] + gains[2]) * .5f);
         float normal = 1f / green;
@@ -1939,6 +2052,10 @@ final class RawDeveloper {
 
         float brainRecoveryScale = brainId == BRAIN_ID_BLEACH ? 0.45f
                 : brainId == BRAIN_ID_KODACHROME ? 0.70f : 1.0f;
+        // A broad bright area warrants extra foreground lift. Isolated stage lights do not.
+        int brightCells = 0;
+        for (float y : logY) if (y > -.60f) brightCells++;
+        float backlight = smoothstep(.08f, .32f, brightCells / (float) logY.length);
         float[] gainGrid = new float[logY.length];
         float exposureIntent = (float) Math.pow(2.0, Math.min(0f, frame.aeCompensationEv));
         float shadowConf = shadowRecoveryConfidence(frame.sensitivityIso);
@@ -1950,9 +2067,9 @@ final class RawDeveloper {
                 float compressed = 0.42f + excess / (1.0f + excess * 1.10f);
                 gainGrid[i] = compressed / avgY;
             } else {
-                float shadowNeed = smoothstep(0.20f, 0.015f, avgY);
+                float shadowNeed = smoothstep(0.22f, 0.015f, avgY);
                 float signalConfidence = smoothstep(.002f, .008f, avgY * invExp);
-                gainGrid[i] = 1.0f + .85f * brainRecoveryScale * shadowNeed * signalConfidence
+                gainGrid[i] = 1.0f + (.85f + .38f * backlight * signalConfidence) * brainRecoveryScale * shadowNeed * signalConfidence
                         * shadowConf * exposureIntent;
             }
         }
@@ -1996,6 +2113,20 @@ final class RawDeveloper {
         return t * t * (3f - 2f * t);
     }
 
+    // RAW intermediates use RGB10 in the lower 30 bits. Display inputs use opaque ARGB8.
+    private static final ThreadLocal<float[]> LUT_RGB = ThreadLocal.withInitial(() -> new float[3]);
+    static int pack10(float r, float g, float b) {
+        return (Math.round(clamp(r, 0f, 255f) * (1023f/255f)) << 20)
+                | (Math.round(clamp(g, 0f, 255f) * (1023f/255f)) << 10)
+                | Math.round(clamp(b, 0f, 255f) * (1023f/255f));
+    }
+    static float red(int c) { return c < 0 ? (c >> 16) & 255 : (c >> 20) * (255f/1023f); }
+    static float green(int c) { return c < 0 ? (c >> 8) & 255 : ((c >> 10) & 1023) * (255f/1023f); }
+    static float blue(int c) { return c < 0 ? c & 255 : (c & 1023) * (255f/1023f); }
+    private static int repack(int c, float r, float g, float b) {
+        return c >= 0 ? pack10(r, g, b) : 0xff000000 | (clamp255(r) << 16) | (clamp255(g) << 8) | clamp255(b);
+    }
+
     static int renderPreparedLook(float r, float g, float b, PreparedLook prep, int x, int y, int seed) {
         // Clamp negative off-diagonal matrix excursions before computing luminance so near-black
         // read noise never produces an artificially tiny denominator in `contrasted / oldY`.
@@ -2003,6 +2134,9 @@ final class RawDeveloper {
         g = Math.max(0f, g);
         b = Math.max(0f, b);
 
+        r *= prep.tintRB;
+        g *= prep.tintG;
+        b *= prep.tintRB;
         final int brainId = prep.brainId;
         if (brainId == BRAIN_ID_MONO) {
             // Panchromatic silver halide spectral response (Kodak Tri-X 400):
@@ -2101,7 +2235,8 @@ final class RawDeveloper {
         } else {
             // HL_AUTO: scale roll-off with scene highlight pressure and pixel saturation
             float chromaNeed = smoothstep(0.03f, 0.16f, rawChroma);
-            float autoDesat = 0.24f + 0.22f * prep.autoHlStrength * (0.55f + 0.45f * chromaNeed);
+            // Preserve saturated stage lighting. Neutral glare can still roll towards white.
+            float autoDesat = (0.24f + 0.22f * prep.autoHlStrength) * (1f - .56f * chromaNeed);
             float autoStart = 0.70f - 0.10f * prep.autoHlStrength;
             highlightDesat = 1f - autoDesat * smoothstep(autoStart, 0.99f, lightness);
         }
@@ -2263,7 +2398,8 @@ final class RawDeveloper {
                 baseWarmth = 0.22f * prep.ambientWarmthFactor * alreadyWarmAtten;
             }
 
-            float filmWarm = clamp(baseWarmth, -1f, 1f) * midWarmGate * whitePointTaper;
+            float filmWarm = clamp(baseWarmth, -1f, 1f) * midWarmGate * whitePointTaper
+                    * (1f - .5f * skinFactor);
             float userWarm = clamp(prep.look.warmth, -1f, 1f) * warmthGate;
             float warmth = clamp(filmWarm + userWarm, -1f, 1f);
             a += warmth * (.008f + .003f * highlightBell);
@@ -2276,6 +2412,7 @@ final class RawDeveloper {
                 bb -= 0.0070f * warmthGate * whitePointTaper;
             }
 
+            float beforeA = a, beforeB = bb;
             // 3-Zone Photochemical Split Harmony (paper-white-preserving highlight shoulder):
             if (brainId == BRAIN_ID_LIKA_FILM) {
                 // Kodak Vision3 500T: tungsten cool-teal shadow undertow + golden-ivory highlight shoulder
@@ -2302,6 +2439,10 @@ final class RawDeveloper {
                 bb -= 0.014f * shadowWeight * warmthGate + 0.005f * highlightBell;
                 a -= 0.004f * shadowWeight * warmthGate;
             }
+            float tintWeight = (1f - .60f * skinFactor) * whitePointTaper
+                    * (1f - .45f * smoothstep(.12f, .25f, rawChroma));
+            a = beforeA + (a - beforeA) * tintWeight;
+            bb = beforeB + (bb - beforeB) * tintWeight;
         }
         lightness = clamp(lightness, 0f, 1f);
 
@@ -2330,6 +2471,7 @@ final class RawDeveloper {
                 p3G = 0.0331942f * outR + 0.9668058f * outG;
                 p3B = 0.0170826f * outR + 0.0723974f * outG + 0.9105199f * outB;
             }
+            if (prep.highPrecision) return pack10(255f * toSrgbFloat(p3R), 255f * toSrgbFloat(p3G), 255f * toSrgbFloat(p3B));
             return (0xFF << 24) | ((toSrgb(p3R) & 0xFF) << 16) | ((toSrgb(p3G) & 0xFF) << 8) | (toSrgb(p3B) & 0xFF);
         }
         for (int i = 0; i < 10 && (outR < 0f || outR > 1f || outG < 0f || outG > 1f || outB < 0f || outB > 1f); i++) {
@@ -2345,18 +2487,21 @@ final class RawDeveloper {
         }
 
         if (prep.lut != null) {
-            int argb = prep.lut.applyToRgb(toSrgbFloat(outR), toSrgbFloat(outG), toSrgbFloat(outB), prep.lutIntensity);
+            float[] graded = LUT_RGB.get();
+            prep.lut.sample(toSrgbFloat(outR), toSrgbFloat(outG), toSrgbFloat(outB), prep.lutIntensity, graded);
             if (prep.outputDisplayP3) {
-                float lr = srgbByteToLinear((argb >> 16) & 0xFF);
-                float lg = srgbByteToLinear((argb >> 8) & 0xFF);
-                float lb = srgbByteToLinear(argb & 0xFF);
+                float lr = srgbToLinear(graded[0]);
+                float lg = srgbToLinear(graded[1]);
+                float lb = srgbToLinear(graded[2]);
                 float p3R = 0.8224620f * lr + 0.1775380f * lg;
                 float p3G = 0.0331942f * lr + 0.9668058f * lg;
                 float p3B = 0.0170826f * lr + 0.0723974f * lg + 0.9105199f * lb;
+                if (prep.highPrecision) return pack10(255f * toSrgbFloat(p3R), 255f * toSrgbFloat(p3G), 255f * toSrgbFloat(p3B));
                 return (0xFF << 24) | ((toSrgb(p3R) & 0xFF) << 16) | ((toSrgb(p3G) & 0xFF) << 8) | (toSrgb(p3B) & 0xFF);
             }
-            return argb;
+            return repack(prep.highPrecision ? 0 : -1, 255f*graded[0], 255f*graded[1], 255f*graded[2]);
         }
+        if (prep.highPrecision) return pack10(255f * toSrgbFloat(outR), 255f * toSrgbFloat(outG), 255f * toSrgbFloat(outB));
         return (0xFF << 24) | ((toSrgb(outR) & 0xFF) << 16) | ((toSrgb(outG) & 0xFF) << 8) | (toSrgb(outB) & 0xFF);
     }
 
@@ -2366,6 +2511,10 @@ final class RawDeveloper {
      * silver bloom; BLEACH BYPASS produces cool platinum-silver sheen.
      */
     static void applyHalation(int[] pixels, int w, int h, float amount, String aspect, int brainId) {
+        applyHalation(pixels, w, h, amount, aspect, brainId, null);
+    }
+
+    private static void applyHalation(int[] pixels, int w, int h, float amount, String aspect, int brainId, SceneLight light) {
         if (pixels == null || w <= 0 || h <= 0 || amount <= 0f) return;
         // Anchor halation grid to a common 240-cell long edge so spread is identical across preview & full-res export.
         int scale = Math.max(1, Math.round(Math.max(w, h) / 240f));
@@ -2379,6 +2528,10 @@ final class RawDeveloper {
             for (int x = 0; x < sw; x++) {
                 int x0 = Math.min(w - 1, x * scale);
                 int x1 = Math.min(w - 1, x0 + (scale >> 1));
+                if (light != null) {
+                    tight[gy + x] = light.bloom(x0, y0, scale);
+                    continue;
+                }
                 // Multi-sample 2x2 peak/avg within each cell so small specular light sources are never missed.
                 int c00 = pixels[y0 * w + x0];
                 float e00 = specularHalationEnergy(c00);
@@ -2396,7 +2549,6 @@ final class RawDeveloper {
         }
         float[] temp = new float[tight.length];
         float[] wide = new float[tight.length];
-        boolean isAnamorphic = aspect != null && AppSettings.parseAspectRatio(aspect) > 2.0f;
         // Pass 1: tight inner specular fringe
         blur(tight, temp, sw, sh, true);
         blur(temp, tight, sw, sh, false);
@@ -2406,10 +2558,7 @@ final class RawDeveloper {
         blur(temp, wide, sw, sh, false);
         blur(wide, temp, sw, sh, true);
         blur(temp, wide, sw, sh, false);
-        if (isAnamorphic) {
-            blur(wide, temp, sw, sh, true);
-            System.arraycopy(temp, 0, wide, 0, wide.length);
-        }
+
 
         // Spectral tint per film stock (tight inner fringe + wide outer scatter)
         final float tR, tG, tB, wR, wG, wB;
@@ -2468,17 +2617,12 @@ final class RawDeveloper {
 
                 if (hTight + hWide < 1e-4f) continue;
                 int c = pixels[rowOffset + x];
-                int r = (c >> 16) & 0xff;
-                int g = (c >> 8) & 0xff;
-                int b = c & 0xff;
+                float r = red(c), g = green(c), b = blue(c);
                 // Soft screen-headroom blend prevents flat neon-yellow clipping when red approaches 255.
                 float addR = (hTight * tR + hWide * wR) * (1f - r * 0.0022f);
                 float addG = (hTight * tG + hWide * wG) * (1f - g * 0.0022f);
                 float addB = (hTight * tB + hWide * wB) * (1f - b * 0.0022f);
-                pixels[rowOffset + x] = 0xff000000
-                        | (clamp255(r + addR) << 16)
-                        | (clamp255(g + addG) << 8)
-                        | clamp255(b + addB);
+                pixels[rowOffset + x] = repack(c, r + addR, g + addG, b + addB);
             }
         });
     }
@@ -2530,9 +2674,9 @@ final class RawDeveloper {
                 int rowOffset = y * w;
                 for (int x = 1; x < w - 1; x++) {
                     int c = currRow[x];
-                    float r = ((c >> 16) & 0xff) * 0.003921569f;
-                    float g = ((c >> 8) & 0xff) * 0.003921569f;
-                    float b = (c & 0xff) * 0.003921569f;
+                    float r = red(c) * 0.003921569f;
+                    float g = green(c) * 0.003921569f;
+                    float b = blue(c) * 0.003921569f;
                     float luma = .2126f * r + .7152f * g + .0722f * b;
                     float cr = r - luma, cg = g - luma, cb = b - luma;
 
@@ -2544,9 +2688,9 @@ final class RawDeveloper {
                     for (int k = 0; k < 8; k++) {
                         int nc = k == 0 ? n0 : k == 1 ? n1 : k == 2 ? n2 : k == 3 ? n3
                                 : k == 4 ? n4 : k == 5 ? n5 : k == 6 ? n6 : n7;
-                        float nr = ((nc >> 16) & 0xff) * 0.003921569f;
-                        float ng = ((nc >> 8) & 0xff) * 0.003921569f;
-                        float nb = (nc & 0xff) * 0.003921569f;
+                        float nr = red(nc) * 0.003921569f;
+                        float ng = green(nc) * 0.003921569f;
+                        float nb = blue(nc) * 0.003921569f;
                         float nl = .2126f * nr + .7152f * ng + .0722f * nb;
                         float dl = luma - nl;
                         float spatialW = k < 4 ? 1.0f : 0.707f;
@@ -2567,8 +2711,7 @@ final class RawDeveloper {
                     float resultG = luma + cg * (1f - blend) + mg * blend;
                     float resultB = luma + cb * (1f - blend) + mb * blend;
 
-                    pixels[rowOffset + x] = 0xff000000 | (clamp255(resultR * 255f) << 16)
-                            | (clamp255(resultG * 255f) << 8) | clamp255(resultB * 255f);
+                    pixels[rowOffset + x] = repack(c, resultR * 255f, resultG * 255f, resultB * 255f);
                 }
                 if (y < yEnd) {
                     int[] reuse = prevRow;
@@ -2669,9 +2812,7 @@ final class RawDeveloper {
                 int rowOffset = y * w;
                 for (int x = 1; x < w - 1; x++) {
                     int c = currRow[x];
-                    int r = (c >> 16) & 0xff;
-                    int g = (c >> 8) & 0xff;
-                    int b = c & 0xff;
+                    float r = red(c), g = green(c), b = blue(c);
                     float yC = 0.2126f * r + 0.7152f * g + 0.0722f * b;
 
                     int left = currRow[x - 1];
@@ -2679,10 +2820,10 @@ final class RawDeveloper {
                     int up = prevRow[x];
                     int down = nextRow[x];
                     float yAvg = 0.25f * (
-                            (0.2126f * ((left >> 16) & 0xff) + 0.7152f * ((left >> 8) & 0xff) + 0.0722f * (left & 0xff))
-                          + (0.2126f * ((right >> 16) & 0xff) + 0.7152f * ((right >> 8) & 0xff) + 0.0722f * (right & 0xff))
-                          + (0.2126f * ((up >> 16) & 0xff) + 0.7152f * ((up >> 8) & 0xff) + 0.0722f * (up & 0xff))
-                          + (0.2126f * ((down >> 16) & 0xff) + 0.7152f * ((down >> 8) & 0xff) + 0.0722f * (down & 0xff)));
+                            (0.2126f * red(left) + 0.7152f * green(left) + 0.0722f * blue(left))
+                          + (0.2126f * red(right) + 0.7152f * green(right) + 0.0722f * blue(right))
+                          + (0.2126f * red(up) + 0.7152f * green(up) + 0.0722f * blue(up))
+                          + (0.2126f * red(down) + 0.7152f * green(down) + 0.0722f * blue(down)));
 
                     float detail = yC - yAvg;
                     float absDetail = Math.abs(detail);
@@ -2692,10 +2833,7 @@ final class RawDeveloper {
                     float limited = detail / (1f + absDetail * 0.035f);
                     float deltaY = limited * gain * core;
 
-                    pixels[rowOffset + x] = 0xff000000
-                            | (clamp255(r + deltaY) << 16)
-                            | (clamp255(g + deltaY) << 8)
-                            | clamp255(b + deltaY);
+                    pixels[rowOffset + x] = repack(c, r + deltaY, g + deltaY, b + deltaY);
                 }
                 if (y < yEnd) {
                     int[] reuse = prevRow;
