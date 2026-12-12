@@ -1089,7 +1089,8 @@ final class RawDeveloper {
             applySharpen(pixels, outW, outH, Math.min(.18f, look.sharpening * .18f) * confidence);
         }
         applyFilmGrain(pixels, outW, outH, prep, seed);
-        if (prep.highPrecision) {
+        // Grain writes the final dithered pixels directly when enabled.
+        if (prep.highPrecision && prep.grainAmount <= 0f) {
             java.util.stream.IntStream.range(0, outH).parallel().forEach(y -> {
                 for (int x = 0, i = y * outW; x < outW; x++, i++) {
                     int c = pixels[i];
@@ -1458,7 +1459,8 @@ final class RawDeveloper {
                     float hlTaper = 1f - 0.50f * smoothstep(0.80f, 0.99f, lightness);
                     texture *= (.38f + .62f * 4f * lightness * (1f - lightness)) * hlTaper;
                 }
-                pixels[rowOff + x] = repack(c, r + texture, g + texture, b + texture);
+                if (prep.highPrecision) texture += hashNoise(x, y, seed ^ 0x3a19) * .45f;
+                pixels[rowOff + x] = repack(-1, r + texture, g + texture, b + texture);
             }
         });
     }
@@ -2189,6 +2191,18 @@ final class RawDeveloper {
             contrasted = prep.knee + prep.shoulderSpan * excess / (prep.shoulderSpan + excess);
         }
         float ratio = Math.min(4.0f, contrasted / oldY);
+        // A single saturated LED can exceed the display gamut while luma is modest.
+        // Roll its peak off with a common RGB scale before gamut mapping loses its hue.
+        if (prep.hlRecId == HL_AUTO && brainId != BRAIN_ID_MONO) {
+            float peak = Math.max(r, Math.max(g, b)) * ratio;
+            if (peak > .86f) {
+                float low = Math.min(r, Math.min(g, b)) * ratio;
+                float purity = smoothstep(.62f, .95f, 1f - low / peak);
+                float excess = peak - .86f;
+                float rolled = .86f + .26f * excess / (.26f + excess);
+                ratio *= 1f - purity * (1f - rolled / peak);
+            }
+        }
         r *= ratio; g *= ratio; b *= ratio;
 
         r = Math.max(0f, r); g = Math.max(0f, g); b = Math.max(0f, b);

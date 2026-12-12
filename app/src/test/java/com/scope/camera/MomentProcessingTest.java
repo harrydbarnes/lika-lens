@@ -67,6 +67,23 @@ public class MomentProcessingTest {
         }
     }
 
+    @Test public void autoProtectsStageLightHueAcrossColourLooks() {
+        for (String name : AppSettings.BRAIN_CHOICES) {
+            if (name.startsWith("MONO")) continue;
+            RawDeveloper.Look look = new RawDeveloper.Look();
+            look.brain = name;
+            RawDeveloper.PreparedLook p = new RawDeveloper.PreparedLook(look, null, null);
+            for (int primary = 0; primary < 3; primary++) {
+                float[] rgb = {.02f, .02f, .02f};
+                rgb[primary] = 2f;
+                int c = RawDeveloper.renderPreparedLook(rgb[0], rgb[1], rgb[2], p, 0, 0, 1);
+                int dominant = (c >> (16 - primary * 8)) & 255;
+                for (int i = 0; i < 3; i++) if (i != primary)
+                    assertTrue(name, dominant > ((c >> (16 - i * 8)) & 255) + 20);
+            }
+        }
+    }
+
     @Test public void automaticSensorOverridesKeepExposureIntent() {
         RawDeveloper.Look look = new RawDeveloper.Look();
         CaptureRecipe auto = new CaptureRecipe(null, 0, look, null, .18f, true);
