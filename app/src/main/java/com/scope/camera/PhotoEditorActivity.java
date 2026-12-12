@@ -1251,7 +1251,6 @@ public class PhotoEditorActivity extends Activity {
                     Bitmap bitmap;
                     try {
                         RawDeveloper.LinearSceneCache scene = thumbSceneCache;
-                    if (generation != thumbnailGeneration) return;
                         if (scene == null || !scene.matches(source, recipe, LOOK_THUMB_MAX_DIM)) {
                             RawDeveloper.LinearSceneCache prepared = RawDeveloper.prepareLinearScene(source, recipe, LOOK_THUMB_MAX_DIM);
                             if (recipe.whiteBalanceKelvin == look.whiteBalanceKelvin) thumbSceneCache = prepared;

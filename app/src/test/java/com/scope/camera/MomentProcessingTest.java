@@ -67,6 +67,14 @@ public class MomentProcessingTest {
         }
     }
 
+    @Test public void automaticSensorOverridesKeepExposureIntent() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        CaptureRecipe auto = new CaptureRecipe(null, 0, look, null, .18f, true);
+        CaptureRecipe manual = new CaptureRecipe(null, 0, look, null, .18f, false);
+        assertTrue(auto.automaticExposure);
+        assertFalse(manual.automaticExposure);
+    }
+
     @Test public void tintSurvivesRecipesAndChangesPreviewIdentity() {
         RawDeveloper.Look look = new RawDeveloper.Look();
         String key = RawDeveloper.displayLookKey(look, null);

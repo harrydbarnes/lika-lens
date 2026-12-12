@@ -5264,7 +5264,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void createPreviewSession(boolean seamless) {
         if (!seamless) {
-            sceneMotion.reset(); previewColourMetadata = null;
+            sceneMotion.reset(); meterUpdatedAt = 0; previewColourMetadata = null;
         }
         lastPreviewMetadataAt = 0L;
         if (cameraDevice == null || textureView == null || !textureView.isAvailable()) return;
@@ -5455,7 +5455,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void closeSessionOnly() {
         sessionEpoch.invalidate();
-        sceneMotion.reset(); previewColourMetadata = null;
+        sceneMotion.reset(); meterUpdatedAt = 0; previewColourMetadata = null;
         lastPreviewMetadataAt = 0L;
         if (captureSession != null) { captureSession.close(); captureSession = null; }
         if (previewSurface != null) { previewSurface.release(); previewSurface = null; }
@@ -5621,6 +5621,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     RawArchive.Frame frame = RawArchive.createFrame(meta.archiveKey, image, recipe.characteristics,
                             result, recipe.orientation, recipe.look.aspectRatio);
                     frame.previewMidTarget = recipe.previewMidTarget;
+                    if (recipe.automaticExposure) frame.manualExposure = false;
                     short[] samples = NightStacker.extractRawShorts(
                             frame.captureBuffer, frame.width, frame.height, frame.rowStride, frame.pixelStride);
                     frame.captureBuffer = null;
@@ -5978,6 +5979,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         rawFrame = RawArchive.createFrame(meta.archiveKey, image, capturedCharacteristics,
                                 result, capturedOrientation, capturedAspect);
                         rawFrame.previewMidTarget = recipe.previewMidTarget;
+                    // The automatic motion policy uses sensor controls without changing user intent.
+                    if (recipe.automaticExposure) rawFrame.manualExposure = false;
                         try {
                             developed = RawDeveloper.develop(rawFrame, captureLook, 0);
                         } catch (IllegalArgumentException | OutOfMemoryError resolutionError) {
@@ -6199,7 +6202,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             captureLook.flipHorizontal = isFrontCamera() && AppSettings.getBoolean(this, AppSettings.MIRROR_FRONT, true);
             CaptureRecipe recipe = new CaptureRecipe(characteristics, capturedOrientation, captureLook,
                     AppSettings.get(this, AppSettings.PHOTO_OUTPUT, AppSettings.PHOTO_OUTPUT_JPEG_ONLY),
-                    samplePreviewMidTarget());
+                    samplePreviewMidTarget(), !manualExposure);
             if (!astroSetting.startsWith("Always") && (aeLocked || SystemClock.elapsedRealtime() - meterUpdatedAt > 300))
                 isAstro = false;
             boolean handheld = rawCapture && manualSupported && !manualExposure && !aeLocked
@@ -6212,6 +6215,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     && SystemClock.elapsedRealtime() - meterUpdatedAt <= 300
                     && !AppSettings.isDngOnly(recipe.photoOutput);
             if (isAstro || handheld) {
+                // The RAW accumulator uses the first exposure as a reference for moving regions.
                 performNightBurstCapture(target, rawCapture, recipe, astroSetting, meteredExposure, meteredIso, handheld);
                 return;
             }
@@ -7307,9 +7311,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private boolean isNightStackingActive() {
         String astroSetting = AppSettings.get(this, AppSettings.ASTROPHOTOGRAPHY, "Auto (when stationary at night)");
-        RawArchive.Frame meteredPreview = previewColourMetadata;
-        long meteredExposure = meteredPreview == null ? 0L : meteredPreview.exposureTimeNs;
-        int meteredIso = meteredPreview == null ? 0 : meteredPreview.sensitivityIso;
+        if (!astroSetting.startsWith("Always") && (aeLocked || SystemClock.elapsedRealtime() - meterUpdatedAt > 300))
+            return false;
+        long meteredExposure = lastMeteredExposureNs;
+        int meteredIso = lastMeteredIso;
         boolean manualExposure = AppSettings.get(this, AppSettings.EXPOSURE_MODE, "Auto exposure").startsWith("Manual");
         String flashMode = AppSettings.get(this, AppSettings.FLASH, "Off");
         return CameraExposureHelper.shouldUseNightIntegration(
