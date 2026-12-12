@@ -1317,7 +1317,7 @@ final class RawDeveloper {
         return renderDisplayLinear(srgbByteToLinear(r8), srgbByteToLinear(g8), srgbByteToLinear(b8), prep);
     }
 
-    private static int renderDisplayLinear(float linR, float linG, float linB, PreparedLook prep) {
+    static int renderDisplayLinear(float linR, float linG, float linB, PreparedLook prep) {
         float lr = linR * prep.exposureScale * prep.displayWbShift;
         float lg = linG * prep.exposureScale;
         float lb = linB * prep.exposureScale / prep.displayWbShift;
@@ -1668,7 +1668,7 @@ final class RawDeveloper {
         return gains;
     }
 
-    private static float[] profileFor(RawArchive.Frame frame, int kelvin) {
+    static float[] profileFor(RawArchive.Frame frame, int kelvin) {
         float[] first = frame.sensorToXyz1;
         float[] second = frame.sensorToXyz2;
         if (first == null && second == null) {
@@ -1677,6 +1677,7 @@ final class RawDeveloper {
         if (first == null) return second;
         if (second == null || frame.illuminant1 == 0 || frame.illuminant2 == 0 || frame.illuminant1 == frame.illuminant2) return first;
         float a = illuminantKelvin(frame.illuminant1), b = illuminantKelvin(frame.illuminant2);
+        if (a == b) return first;
         float t;
         if (kelvin > 0) {
             t = clamp((kelvin - a) / (b - a), 0f, 1f);
@@ -1685,7 +1686,7 @@ final class RawDeveloper {
             float rNorm = frame.neutralPoint[0] / Math.max(0.0001f, frame.neutralPoint[1]);
             float bNorm = frame.neutralPoint[2] / Math.max(0.0001f, frame.neutralPoint[1]);
             float estimatedKelvin = 5500f * (float) Math.pow(bNorm / Math.max(0.001f, rNorm), 0.65f);
-            t = clamp((estimatedKelvin - a) / Math.max(1f, b - a), 0f, 1f);
+            t = clamp((estimatedKelvin - a) / (b - a), 0f, 1f);
         } else {
             t = clamp((5600f - a) / (b - a), 0f, 1f);
         }
@@ -1712,10 +1713,10 @@ final class RawDeveloper {
             case 18: return 4874f;
             case 19: return 6774f;
             case 20: return 5500f;
-            case 21: return 5500f;
-            case 22: return 6500f;
-            case 23: return 7500f;
-            case 24: return 5000f;
+            case 21: return 6500f; // D65
+            case 22: return 7500f; // D75
+            case 23: return 5000f; // D50
+            case 24: return 3200f; // ISO studio tungsten
             case 3: return 3200f;
             case 4: return 4000f;
             case 10: return 6500f;

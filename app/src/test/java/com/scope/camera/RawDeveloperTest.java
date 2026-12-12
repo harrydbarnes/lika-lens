@@ -10,6 +10,26 @@ import static org.junit.Assert.assertNotNull;
  * deep copying, and tone grading math.
  */
 public class RawDeveloperTest {
+    @Test public void profileInterpolationHandlesDaylightEndpointsAndReversedOrder() {
+        RawArchive.Frame f = new RawArchive.Frame();
+        f.sensorToXyz1 = new float[9];
+        f.sensorToXyz2 = new float[9];
+        f.sensorToXyz2[0] = 1f;
+        f.illuminant1 = 23; // D50
+        f.illuminant2 = 21; // D65
+        assertEquals(1f, RawDeveloper.profileFor(f, 6500)[0], 0.00001f);
+        f.illuminant2 = 22; // D75
+        assertEquals(.6f, RawDeveloper.profileFor(f, 6500)[0], 0.00001f);
+        f.neutralPoint = new float[]{1f, 1f, 1f};
+        assertEquals(.2f, RawDeveloper.profileFor(f, 0)[0], 0.00001f);
+        f.illuminant1 = 22;
+        f.illuminant2 = 23;
+        assertEquals(.8f, RawDeveloper.profileFor(f, 0)[0], 0.00001f);
+        f.illuminant1 = 10;
+        f.illuminant2 = 21;
+        assertEquals(0f, RawDeveloper.profileFor(f, 6500)[0], 0f);
+    }
+
 
     @Test
     public void testLookJsonRoundTrip() {
