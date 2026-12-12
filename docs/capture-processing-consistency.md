@@ -138,3 +138,7 @@ Before releasing to users, test a real camera device:
    Auto-ISO video, and ringer-mode shutter sound compliance.
 9. Capture front-camera selfies with mirroring enabled and disabled; hold to compare the RAW original
    and confirm its display direction matches the processed JPEG.
+
+## Preview and profile regression checks
+
+The preview cube reuses the 33 linearised axis values. Compare the cube with direct sRGB evaluation after rapid changes of look and exposure. Scrub temperature, release and check the final frame against a reopened copy. For RAW without a capture colour transform, check D50, D65 and D75 profiles in both orders. Equal nominal temperatures select the first profile to avoid division by zero.

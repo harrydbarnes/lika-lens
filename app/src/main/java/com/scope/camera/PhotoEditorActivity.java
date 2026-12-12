@@ -1062,6 +1062,8 @@ public class PhotoEditorActivity extends Activity {
                     if (maxDim == PREVIEW_SCRUB_MAX_DIM) scrubCache = cache;
                     else settledCache = cache;
                 }
+                // A newer slider value may have arrived during RAW preparation.
+                if (!previewJob.accepts(generation)) return;
                 Bitmap bitmap = cache != null
                         ? RawDeveloper.developFromLinear(cache, snapshot)
                         : RawDeveloper.develop(source, snapshot, maxDim);
