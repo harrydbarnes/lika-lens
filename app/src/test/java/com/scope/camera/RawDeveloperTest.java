@@ -305,6 +305,33 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void kodaKeepsShadedMidtonesCloseToPreviewAndWarmsGreys() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.brain = AppSettings.BRAIN_KODACHROME;
+        look.easyMode = true;
+        look.grain = 0f;
+        RawDeveloper.PreparedLook raw = new RawDeveloper.PreparedLook(look, null, null, false);
+        RawDeveloper.PreparedLook preview = new RawDeveloper.PreparedLook(look, null, null, true);
+        // Same linear input isolates differences in grading, independent of device ISP exposure.
+        for (float y : new float[]{.02f, .05f, .09f, .18f}) {
+            int saved = RawDeveloper.renderPreparedLook(y, y, y, raw, 0, 0, 1);
+            int live = RawDeveloper.renderPreparedLook(y, y, y, preview, 0, 0, 1);
+            for (int shift : new int[]{0, 8, 16}) {
+                org.junit.Assert.assertEquals("Koda at " + y, (live >> shift) & 255,
+                        (saved >> shift) & 255, 5.0);
+            }
+        }
+        for (RawDeveloper.PreparedLook prep : new RawDeveloper.PreparedLook[]{raw, preview}) {
+            int grey = RawDeveloper.renderPreparedLook(.18f, .18f, .18f, prep, 0, 0, 1);
+            int gold = ((grey >> 8) & 255) - (grey & 255);
+            org.junit.Assert.assertTrue(gold >= 5 && gold <= 12);
+            int white = RawDeveloper.renderPreparedLook(1f, 1f, 1f, prep, 0, 0, 1);
+            org.junit.Assert.assertTrue(Math.abs(((white >> 16) & 255) - (white & 255)) <= 5);
+            assertEquals(0, RawDeveloper.renderPreparedLook(0f, 0f, 0f, prep, 0, 0, 1) & 0xffffff);
+        }
+    }
+
+    @Test
     public void testAllBrainsProduceDistinctColorAndToneInEasyMode() {
         String[] brains = AppSettings.BRAIN_CHOICES;
         int[][] results = new int[brains.length][3];
