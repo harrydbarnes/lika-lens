@@ -5620,7 +5620,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 if (baseRawFrame == null) {
                     RawArchive.Frame frame = RawArchive.createFrame(meta.archiveKey, image, recipe.characteristics,
                             result, recipe.orientation, recipe.look.aspectRatio);
-                    frame.previewMidTarget = recipe.previewMidTarget;
+                    applyPreviewReference(frame, recipe, result);
                     if (recipe.automaticExposure) frame.manualExposure = false;
                     short[] samples = NightStacker.extractRawShorts(
                             frame.captureBuffer, frame.width, frame.height, frame.rowStride, frame.pixelStride);
@@ -5978,9 +5978,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     if (!skipJpegRender) {
                         rawFrame = RawArchive.createFrame(meta.archiveKey, image, capturedCharacteristics,
                                 result, capturedOrientation, capturedAspect);
-                        rawFrame.previewMidTarget = recipe.previewMidTarget;
-                    // The automatic motion policy uses sensor controls without changing user intent.
-                    if (recipe.automaticExposure) rawFrame.manualExposure = false;
+                        applyPreviewReference(rawFrame, recipe, result);
+                        // The automatic motion policy uses sensor controls without changing user intent.
+                        if (recipe.automaticExposure) rawFrame.manualExposure = false;
                         try {
                             developed = RawDeveloper.develop(rawFrame, captureLook, 0);
                         } catch (IllegalArgumentException | OutOfMemoryError resolutionError) {
@@ -6202,7 +6202,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             captureLook.flipHorizontal = isFrontCamera() && AppSettings.getBoolean(this, AppSettings.MIRROR_FRONT, true);
             CaptureRecipe recipe = new CaptureRecipe(characteristics, capturedOrientation, captureLook,
                     AppSettings.get(this, AppSettings.PHOTO_OUTPUT, AppSettings.PHOTO_OUTPUT_JPEG_ONLY),
-                    samplePreviewMidTarget(), !manualExposure);
+                    samplePreviewReference(), !manualExposure);
             if (!astroSetting.startsWith("Always") && (aeLocked || SystemClock.elapsedRealtime() - meterUpdatedAt > 300))
                 isAstro = false;
             boolean handheld = rawCapture && manualSupported && !manualExposure && !aeLocked
@@ -6423,19 +6423,28 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }, cameraHandler);
     }
 
-    private float samplePreviewMidTarget() {
-        if (Looper.myLooper() != Looper.getMainLooper() || textureView == null || !textureView.isAvailable()) return 0f;
+    private static void applyPreviewReference(RawArchive.Frame frame, CaptureRecipe recipe, CaptureResult result) {
+        // A flash changes the scene after the preview was sampled.
+        Integer flash = result == null ? null : result.get(CaptureResult.FLASH_STATE);
+        if (flash != null && (flash == CaptureResult.FLASH_STATE_FIRED
+                || flash == CaptureResult.FLASH_STATE_PARTIAL)) return;
+        frame.previewMidTarget = recipe.previewMidTarget;
+        frame.preview = recipe.preview;
+    }
+
+    private PreviewReference samplePreviewReference() {
+        if (Looper.myLooper() != Looper.getMainLooper() || textureView == null || !textureView.isAvailable()) return null;
         Bitmap sample = null;
         try {
             // TextureView reads its camera buffer before the View's look effect, avoiding feedback.
             sample = textureView.getBitmap(64, 48);
-            if (sample == null) return 0f;
+            if (sample == null) return null;
             int[] pixels = new int[64 * 48];
             sample.getPixels(pixels, 0, 64, 0, 0, 64, 48);
-            return RawDeveloper.previewMidTarget(pixels, 64, 48);
+            return PreviewReference.sample(pixels, 64, 48);
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not meter preview reference", e);
-            return 0f;
+            return null;
         } finally {
             if (sample != null) sample.recycle();
         }

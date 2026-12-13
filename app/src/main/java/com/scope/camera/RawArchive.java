@@ -36,7 +36,7 @@ import java.util.zip.InflaterInputStream;
 final class RawArchive {
     private static final String TAG = "RawArchive";
     private static final int MAGIC = 0x53524157; // SRAW
-    private static final int VERSION = 6;
+    private static final int VERSION = 7;
     static final long LOW_DISK_HEADROOM_BYTES = 150L * 1024L * 1024L;
     private static final Map<String, Integer> PINNED_KEYS = new HashMap<>();
 
@@ -66,6 +66,7 @@ final class RawArchive {
         int aeExposureCompensation;
         float aeCompensationEv;
         float previewMidTarget;
+        PreviewReference preview;
         boolean manualExposure;
         float[] blackLevels = new float[4];
         float[] wbGains = new float[]{1f, 1f, 1f, 1f};
@@ -420,6 +421,7 @@ final class RawArchive {
                 out.writeFloat(frame.previewMidTarget);
                 writeMatrix(out, frame.xyzToSensor1);
                 writeMatrix(out, frame.xyzToSensor2);
+                PreviewReference.write(out, frame.preview);
 
                 byte[] rowBytes = new byte[width * 2];
                 int srcLimit = source.limit();
@@ -505,6 +507,7 @@ final class RawArchive {
                 frame.xyzToSensor1 = readMatrix(in);
                 frame.xyzToSensor2 = readMatrix(in);
             }
+            if (version >= 7) frame.preview = PreviewReference.read(in, frame.previewMidTarget);
             long bytes = (long) frame.width * frame.height * 2L;
             if (frame.width <= 0 || frame.height <= 0 || bytes > Integer.MAX_VALUE
                     || bytes > Runtime.getRuntime().maxMemory() * .60d) {
