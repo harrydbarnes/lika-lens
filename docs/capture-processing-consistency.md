@@ -156,3 +156,11 @@ Device validation: compare static and moving subjects with a backlit window, mov
 ### Koda daylight check
 
 In Easy Mode at box speed, compare a shaded subject against a broad bright sky with the same subject against trees. Koda softens RAW shadow contrast and restores full local recovery as bright coverage increases. A small stage light should leave the low-key recovery setting intact. Both preview and capture favour golden midtones with less blue in open shadows. Check neutral whites, warm indoor skin and dark fabric. The unit test compares identical inputs to the two grades. Measure actual preview agreement separately with a paired viewfinder screenshot and saved image on device.
+
+### Easy RAW preview reference (archive v7)
+
+Use the same pre-look TextureView sample for centre-weighted midtones, unweighted 30th/95th percentiles and moderate warm-tone luminance and blue/green ratio. The archive adds a presence flag and four optional floats. Earlier archives retain the original metering path. No preview pixels or face coordinates are stored. Colour matching uses a hue range, so it can also affect fabric or wood. It does not identify people.
+
+- Capture a shaded subject by a bright window in each look. Compare matching crops with a colour-managed screenshot, allowing for movement. Check forehead highlights, dark clothing and neutral whites.
+- Repeat with tungsten, a dim room, isolated LEDs and deliberate negative EV. Check for noisy black lift, halos and colour shifts. Confirm manual exposure bypasses reference fitting and manual WB/tint bypass the colour adjustment.
+- Compare capture, cached editor and full-size copy. Reopen v6 and v7 originals. Test both stacked and single RAW, flash, rotated crops, P3 and HDR. Validate on device before claiming preview agreement.

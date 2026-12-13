@@ -9,6 +9,7 @@ final class CaptureRecipe {
     final RawDeveloper.Look look;
     final String photoOutput;
     final float previewMidTarget;
+    final PreviewReference preview;
     final boolean automaticExposure;
 
     CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
@@ -23,6 +24,18 @@ final class CaptureRecipe {
 
     CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
                   String photoOutput, float previewMidTarget, boolean automaticExposure) {
+        this(characteristics, orientation, look, photoOutput, previewMidTarget, automaticExposure, null);
+    }
+
+    CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
+                  String photoOutput, PreviewReference preview, boolean automaticExposure) {
+        this(characteristics, orientation, look, photoOutput, preview == null ? 0f : preview.mid,
+                automaticExposure, preview);
+    }
+
+    private CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
+                  String photoOutput, float previewMidTarget, boolean automaticExposure, PreviewReference preview) {
+        this.preview = preview;
         this.automaticExposure = automaticExposure;
         this.previewMidTarget = previewMidTarget;
         this.characteristics = characteristics;

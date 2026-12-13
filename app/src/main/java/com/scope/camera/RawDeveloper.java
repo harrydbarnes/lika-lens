@@ -298,6 +298,7 @@ final class RawDeveloper {
         final float displayWbShift;
         final float tintRB, tintG;
         boolean highPrecision;
+        PreviewReference.Match match;
         SceneLight light;
         final float[] toneLut;
 
@@ -666,12 +667,14 @@ final class RawDeveloper {
         final int outH;
         final float[] baseRgb;
         final float autoSceneGain;
+        final PreviewReference.Match match;
         final int seed;
 
         LinearSceneCache(RawArchive.Frame frame, int maxDimension, String aspect,
                          boolean flipHorizontal, int whiteBalanceKelvin, boolean easyMode,
                          boolean opticalCorrection, int outW, int outH,
-                         float[] baseRgb, float autoSceneGain, int seed) {
+                         float[] baseRgb, float autoSceneGain, int seed, PreviewReference.Match match) {
+            this.match = match;
             this.frameKey = frame.key;
             this.frame = frame;
             this.maxDimension = maxDimension;
@@ -837,6 +840,18 @@ final class RawDeveloper {
                 float signalGate = smoothstep(0.0020f, 0.012f, pixY);
                 lgain = 1.0f + (lgain - 1.0f) * signalGate;
             }
+            if (prep.match != null) {
+                float y = Math.max(0f, .2126f * lr + .7152f * lg + .0722f * lb);
+                float warm = PreviewReference.warmWeight(lr, lg, lb);
+                lgain = prep.match.localGain(y, lgain, warm);
+                if (warm > 0 && prep.applySkinProtection && prep.brainId != BRAIN_ID_MONO
+                        && prep.look.whiteBalanceKelvin == 0 && prep.look.tint == 0) {
+                    float restore = prep.match.blue * warm * smoothstep(.01f, .04f, y)
+                            * (1f - smoothstep(.24f, .55f, y));
+                    lb += lg * restore;
+                    lr += lg * restore * .30f;
+                }
+            }
             lr *= lgain;
             lg *= lgain;
             lb *= lgain;
@@ -883,8 +898,10 @@ final class RawDeveloper {
         final float white = rawWhite <= 0 ? 65535f : rawWhite;
         final float[] gains = whiteBalanceGains(frame, look.whiteBalanceKelvin);
         final boolean applyLsm = look.opticalCorrection && frame.lsmGains != null && frame.lsmCols > 1 && frame.lsmRows > 1;
+        final PreviewReference.Match match = frame.preview != null && look.easyMode && !frame.manualExposure
+                ? new PreviewReference.Match() : null;
         final float autoSceneGain = computeSceneExposureGain(rawShorts, frame, white, gains, cameraToXyz,
-                crop, orientation, applyLsm, look);
+                crop, orientation, applyLsm, look, match);
         final boolean hasCct = isValidColorMatrix(frame.colorCorrectionTransform);
         final float[] cct = frame.colorCorrectionTransform;
         final boolean flipH = look.flipHorizontal;
@@ -914,7 +931,7 @@ final class RawDeveloper {
 
         int seed = frame.key == null ? width * 31 + height : frame.key.hashCode();
         return new LinearSceneCache(frame, maxDimension, aspect, flipH, look.whiteBalanceKelvin,
-                look.easyMode, applyLsm, outW, outH, baseRgb, autoSceneGain, seed);
+                look.easyMode, applyLsm, outW, outH, baseRgb, autoSceneGain, seed, match);
     }
 
     static int[] developFromLinearPixels(LinearSceneCache scene, Look look) {
@@ -931,6 +948,7 @@ final class RawDeveloper {
         final LutManager.Lut3D lut = (look.lutName != null && !look.lutName.equals("None") && look.lutIntensity > 0.001f)
                 ? LutManager.get(look.lutName) : null;
         final PreparedLook prep = new PreparedLook(look, scene.frame, lut);
+        prep.match = scene.match;
         prep.highPrecision = true;
         if (look.halation > 0f || (result != null && look.ultraHdr)) prep.light = new SceneLight(outW, outH);
         if (result != null) result[0] = prep.light;
@@ -1021,9 +1039,12 @@ final class RawDeveloper {
         final float white = rawWhite <= 0 ? 65535f : rawWhite;
         final float[] gains = whiteBalanceGains(frame, look.whiteBalanceKelvin);
         final boolean applyLsm = look.opticalCorrection && frame.lsmGains != null && frame.lsmCols > 1 && frame.lsmRows > 1;
+        final PreviewReference.Match match = frame.preview != null && look.easyMode && !frame.manualExposure
+                ? new PreviewReference.Match() : null;
         final float autoSceneGain = computeSceneExposureGain(rawShorts, frame, white, gains, cameraToXyz,
-                crop, orientation, applyLsm, look);
-        final float exposureScale = (float) Math.pow(2.0, look.exposureEv) * autoSceneGain;
+                crop, orientation, applyLsm, look, match);
+        prep.match = match;
+        final float evScale = (float) Math.pow(2.0, look.exposureEv);
         final int[] allPixels = new int[outW * outH];
         final boolean hasCct = isValidColorMatrix(frame.colorCorrectionTransform);
         final float[] cct = frame.colorCorrectionTransform;
@@ -1034,12 +1055,12 @@ final class RawDeveloper {
         final int lgH = look.easyMode && !frame.manualExposure ? Math.min(36, Math.max(4, outH)) : 0;
         final float[] localGainGrid = lgW > 0
                 ? buildLocalToneGainGrid(rawShorts, frame, white, gains, cameraToXyz, hasCct, cct,
-                        exposureScale, crop, cropWidth, cropHeight, orientation, applyLsm, flipH,
-                        outW, outH, lgW, lgH, prep.brainId)
+                        autoSceneGain, crop, cropWidth, cropHeight, orientation, applyLsm, flipH,
+                        outW, outH, lgW, lgH, prep.brainId, useQuad, evScale)
                 : null;
-        final float gainR = gains[0] * exposureScale;
-        final float gainG = (gains[1] + gains[2]) * 0.5f * exposureScale;
-        final float gainB = gains[3] * exposureScale;
+        final float gainR = gains[0] * autoSceneGain;
+        final float gainG = (gains[1] + gains[2]) * 0.5f * autoSceneGain;
+        final float gainB = gains[3] * autoSceneGain;
 
         java.util.stream.IntStream.range(0, outH).parallel().forEach(oy -> {
             float dy = Math.min(crop[1] + cropHeight - .5f,
@@ -1057,7 +1078,7 @@ final class RawDeveloper {
                 sampleSensorLinearRgb(rawShorts, frame, white, width, height, orientation, dx, dy,
                         useQuad, applyLsm, gainR, gainG, gainB, hasCct, cct, cameraToXyz, rgb, lsm, linear);
                 allPixels[rowOffset + ox] = gradeLinearPixel(
-                        linear[0], linear[1], linear[2],
+                        linear[0] * evScale, linear[1] * evScale, linear[2] * evScale,
                         localGainGrid, lgW, lgH, ox, oy, outW, outH, nySq, vigAmount, prep, seed);
             }
         });
@@ -1863,6 +1884,13 @@ final class RawDeveloper {
     static float computeSceneExposureGain(short[] rawShorts, RawArchive.Frame frame, float white,
                                           float[] gains, float[] cameraToXyz, float[] crop,
                                           int orientation, boolean applyLsm, Look look) {
+        return computeSceneExposureGain(rawShorts, frame, white, gains, cameraToXyz, crop,
+                orientation, applyLsm, look, null);
+    }
+
+    private static float computeSceneExposureGain(short[] rawShorts, RawArchive.Frame frame, float white,
+                                          float[] gains, float[] cameraToXyz, float[] crop,
+                                          int orientation, boolean applyLsm, Look look, PreviewReference.Match match) {
         if (frame == null) return 1.0f;
         float boostScale = frame.postRawSensitivityBoost > 100
                 ? clamp(frame.postRawSensitivityBoost / 100f, 1.0f, 8.0f)
@@ -1876,6 +1904,7 @@ final class RawDeveloper {
         float cropW = crop != null && crop.length >= 4 ? crop[2] : width;
         float cropH = crop != null && crop.length >= 4 ? crop[3] : height;
         int gridX = 32, gridY = 24;
+        PreviewReference.Meter meter = match == null ? null : new PreviewReference.Meter(gridX * gridY);
         float[] allLuma = new float[gridX * gridY * 3];
         float[] midLuma = new float[gridX * gridY * 3];
         int allCount = 0, midCount = 0;
@@ -1929,6 +1958,7 @@ final class RawDeveloper {
                     lb = .0720f * x - .2290f * y + 1.4057f * z;
                 }
                 float luma = Math.max(0f, .2126f * Math.max(0f, lr) + .7152f * Math.max(0f, lg) + .0722f * Math.max(0f, lb));
+                if (meter != null) meter.add(lr, lg, lb);
                 for (int w = 0; w < weight; w++) {
                     allLuma[allCount++] = luma;
                     if (luma >= 0f && luma < 0.92f) {
@@ -1948,13 +1978,16 @@ final class RawDeveloper {
         // The pre-look preview already includes Camera2 exposure compensation, so do not add it twice.
         float targetMid = frame.previewMidTarget > 0f ? clamp(frame.previewMidTarget, .01f, .50f)
                 : 0.18f * (float) Math.pow(2.0, clamp(frame.aeCompensationEv, -3f, 2f));
-        if (midMetric >= targetMid) return boostScale;
         float neededGain = (float) Math.pow(targetMid / Math.max(0.004f, midMetric), 0.88);
         float isoConfidence = shadowRecoveryConfidence(frame.sensitivityIso);
         float maxGain = 1.5f + 1.5f * isoConfidence;
         float maxHighlightGain = p96 > 0.40f ? Math.max(1f, 2.8f / p96) : maxGain;
         float signalConfidence = smoothstep(.002f, .008f, p50 / boostScale);
         float sceneGain = 1f + (clamp(Math.min(neededGain, maxHighlightGain), 1f, maxGain) - 1f) * signalConfidence;
+        if (meter != null) {
+            float intent = (float) Math.pow(2.0, Math.min(0f, frame.aeCompensationEv));
+            match.fit(frame.preview, meter.finish(midMetric), sceneGain, isoConfidence * intent);
+        }
         return boostScale * sceneGain;
     }
 
@@ -1967,59 +2000,39 @@ final class RawDeveloper {
             float[] cameraToXyz, boolean hasCct, float[] cct, float exposureScale,
             float[] crop, float cropWidth, float cropHeight, int orientation,
             boolean applyLsm, boolean flipH, int outW, int outH, int lgW, int lgH, int brainId) {
+        return buildLocalToneGainGrid(rawShorts, frame, white, gains, cameraToXyz, hasCct, cct,
+                exposureScale, crop, cropWidth, cropHeight, orientation, applyLsm, flipH,
+                outW, outH, lgW, lgH, brainId, false, 1f);
+    }
+
+    private static float[] buildLocalToneGainGrid(
+            short[] rawShorts, RawArchive.Frame frame, float white, float[] gains,
+            float[] cameraToXyz, boolean hasCct, float[] cct, float exposureScale,
+            float[] crop, float cropWidth, float cropHeight, int orientation,
+            boolean applyLsm, boolean flipH, int outW, int outH, int lgW, int lgH, int brainId, boolean useQuad, float evScale) {
         if (lgW <= 0 || lgH <= 0 || rawShorts == null || frame == null) return null;
         int width = frame.width, height = frame.height;
         float[] logY = new float[lgW * lgH];
+        float[] linear = new float[3];
         float[] rgb = new float[3];
         float[] lsm = applyLsm ? new float[4] : null;
         float g0 = gains[0] * exposureScale, gg = (gains[1] + gains[2]) * 0.5f * exposureScale, g3 = gains[3] * exposureScale;
         for (int gy = 0; gy < lgH; gy++) {
-            float oy = (gy + 0.5f) * outH / lgH;
+            int oy = Math.min(outH - 1, (int) ((gy + .5f) * outH / lgH));
             float dy = Math.min(crop[1] + cropHeight - .5f, crop[1] + (oy + .5f) * cropHeight / outH);
             int rowOff = gy * lgW;
             for (int gx = 0; gx < lgW; gx++) {
-                float ox = (gx + 0.5f) * outW / lgW;
+                int ox = Math.min(outW - 1, (int) ((gx + .5f) * outW / lgW));
                 float effectiveOx = flipH ? (outW - 1 - ox) : ox;
                 float dx = Math.min(crop[0] + cropWidth - .5f, crop[0] + (effectiveOx + .5f) * cropWidth / outW);
-                int sx, sy;
-                switch (orientation) {
-                    case 90: sx = Math.min(width - 1, (int) dy); sy = Math.max(0, Math.min(height - 1, height - 1 - (int) dx)); break;
-                    case 180: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dx)); sy = Math.max(0, Math.min(height - 1, height - 1 - (int) dy)); break;
-                    case 270: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dy)); sy = Math.min(height - 1, (int) dx); break;
-                    default: sx = Math.min(width - 1, (int) dx); sy = Math.min(height - 1, (int) dy); break;
-                }
-                demosaicPixel(rawShorts, frame, white, sx, sy, rgb);
-                float r = rgb[0], g = rgb[1], b = rgb[2];
-                if (applyLsm) {
-                    sampleLsm(frame, sx, sy, lsm);
-                    float sig = Math.max(r, Math.max(g, b));
-                    float lsmWeight = smoothstep(0.003f, 0.030f, sig);
-                    r *= 1f + (lsm[0] - 1f) * lsmWeight;
-                    g *= 1f + ((lsm[1] + lsm[2]) * 0.5f - 1f) * lsmWeight;
-                    b *= 1f + (lsm[3] - 1f) * lsmWeight;
-                }
-                r *= g0;
-                g *= gg;
-                b *= g3;
-
-                float lr, lg, lb;
-                if (hasCct) {
-                    lr = cct[0] * r + cct[1] * g + cct[2] * b;
-                    lg = cct[3] * r + cct[4] * g + cct[5] * b;
-                    lb = cct[6] * r + cct[7] * g + cct[8] * b;
-                } else {
-                    float x = cameraToXyz[0] * r + cameraToXyz[1] * g + cameraToXyz[2] * b;
-                    float y = cameraToXyz[3] * r + cameraToXyz[4] * g + cameraToXyz[5] * b;
-                    float z = cameraToXyz[6] * r + cameraToXyz[7] * g + cameraToXyz[8] * b;
-                    lr = 3.1339f * x - 1.6169f * y - .4906f * z;
-                    lg = -.9785f * x + 1.9160f * y + .0333f * z;
-                    lb = .0720f * x - .2290f * y + 1.4057f * z;
-                }
+                sampleSensorLinearRgb(rawShorts, frame, white, width, height, orientation, dx, dy,
+                        useQuad, applyLsm, g0, gg, g3, hasCct, cct, cameraToXyz, rgb, lsm, linear);
+                float lr = linear[0] * evScale, lg = linear[1] * evScale, lb = linear[2] * evScale;
                 float luma = Math.max(0f, .2126f * Math.max(0f, lr) + .7152f * Math.max(0f, lg) + .0722f * Math.max(0f, lb));
                 logY[rowOff + gx] = (float) Math.log(luma + 0.005f);
             }
         }
-        return finishLocalToneGrid(logY, lgW, lgH, frame, exposureScale, brainId);
+        return finishLocalToneGrid(logY, lgW, lgH, frame, exposureScale * evScale, brainId);
     }
 
     private static float[] buildLocalToneGainGridFromLinear(

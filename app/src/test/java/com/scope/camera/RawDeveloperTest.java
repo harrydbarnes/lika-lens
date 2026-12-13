@@ -305,6 +305,79 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void mixedLightReferenceGuidesAllBrainsAndMatchesCache() {
+        RawArchive.Frame frame = new RawArchive.Frame();
+        frame.key = "mixed-light";
+        frame.width = 64;
+        frame.height = 48;
+        frame.rowStride = 128;
+        frame.pixelStride = 2;
+        frame.staticWhiteLevel = 1023;
+        frame.sensitivityIso = 100;
+        frame.colorCorrectionTransform = new float[]{1,0,0,0,1,0,0,0,1};
+        frame.wbGains = new float[]{1,1,1,1};
+        frame.blackLevels = new float[4];
+        frame.captureBuffer = java.nio.ByteBuffer.allocate(64 * 48 * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int[] preview = new int[64 * 48];
+        for (int y = 0; y < 48; y++) for (int x = 0; x < 64; x++) {
+            int site = (y % 2) * 2 + x % 2;
+            int warm = site == 0 ? 155 : site == 3 ? 36 : 80;
+            frame.captureBuffer.putShort((short) (x < 16 ? warm : x < 52 ? 210 : 990));
+            preview[y * 64 + x] = x < 16 ? 0xffa77570 : x < 52 ? 0xff7d7d7d : 0xffeeeeee;
+        }
+        frame.captureBuffer.flip();
+        PreviewReference ref = PreviewReference.sample(preview, 64, 48);
+        frame.previewMidTarget = ref.mid;
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.easyMode = true;
+        look.vignette = look.grain = look.halation = look.sharpening = look.chromaNr = 0;
+        for (String brain : AppSettings.BRAIN_CHOICES) {
+            look.brain = brain;
+            frame.preview = null;
+            int[] baseline = RawDeveloper.developPixels(frame, look, 0);
+            frame.preview = ref;
+            int[] direct = RawDeveloper.developPixels(frame, look, 0);
+            int[] cached = RawDeveloper.developFromLinearPixels(RawDeveloper.prepareLinearScene(frame, look, 0), look);
+            int face = 24 * 64 + 8, window = 24 * 64 + 58;
+            org.junit.Assert.assertArrayEquals(brain, direct, cached);
+            org.junit.Assert.assertTrue(brain, ((direct[face] >> 8) & 255) > ((baseline[face] >> 8) & 255));
+            org.junit.Assert.assertTrue(brain, ((direct[window] >> 8) & 255) <= ((baseline[window] >> 8) & 255));
+        }
+        frame.manualExposure = true;
+        int[] manual = RawDeveloper.developPixels(frame, look, 0);
+        frame.preview = null;
+        org.junit.Assert.assertArrayEquals(manual, RawDeveloper.developPixels(frame, look, 0));
+    }
+
+    @Test
+    public void previewReferenceRoundTripsAndLimitsRecovery() throws Exception {
+        PreviewReference target = new PreviewReference(.2f, .08f, .8f, .19f, .85f);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+        PreviewReference.write(out, target);
+        PreviewReference.write(out, null);
+        java.io.DataInputStream in = new java.io.DataInputStream(
+                new java.io.ByteArrayInputStream(bytes.toByteArray()));
+        PreviewReference restored = PreviewReference.read(in, target.mid);
+        assertNotNull(restored);
+        assertEquals(target.blueGreen, restored.blueGreen, 0f);
+        org.junit.Assert.assertNull(PreviewReference.read(in, 0f));
+        PreviewReference raw = new PreviewReference(.2f, .04f, 1f, .08f, .5f);
+        PreviewReference.Match match = new PreviewReference.Match();
+        match.fit(restored, raw, 1f, 1f);
+        assertEquals(.18f, match.blue, .001f);
+        assertEquals(0f, PreviewReference.warmWeight(1f, .02f, .01f), 0f);
+        assertEquals(1f, match.localGain(.002f, 1f, 1f), 0f);
+        float lift = match.localGain(.08f, 1f, 1f);
+        org.junit.Assert.assertTrue(lift > 1.75f && lift <= 2f);
+        assertEquals(lift, match.localGain(.08f, 1.5f, 1f), .001f);
+        PreviewReference.Match noisy = new PreviewReference.Match();
+        noisy.fit(restored, raw, 1f, .25f);
+        org.junit.Assert.assertTrue(noisy.localGain(.08f, 1f, 1f) < 1.26f);
+        org.junit.Assert.assertNull(PreviewReference.sample(new int[64], 8, 8));
+    }
+
+    @Test
     public void kodaKeepsShadedMidtonesCloseToPreviewAndWarmsGreys() {
         RawDeveloper.Look look = new RawDeveloper.Look();
         look.brain = AppSettings.BRAIN_KODACHROME;
