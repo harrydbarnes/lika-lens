@@ -5620,8 +5620,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 if (baseRawFrame == null) {
                     RawArchive.Frame frame = RawArchive.createFrame(meta.archiveKey, image, recipe.characteristics,
                             result, recipe.orientation, recipe.look.aspectRatio);
-                    frame.previewMidTarget = recipe.previewMidTarget;
-                    frame.preview = recipe.preview;
+                    applyPreviewReference(frame, recipe, result);
                     if (recipe.automaticExposure) frame.manualExposure = false;
                     short[] samples = NightStacker.extractRawShorts(
                             frame.captureBuffer, frame.width, frame.height, frame.rowStride, frame.pixelStride);
@@ -5979,10 +5978,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     if (!skipJpegRender) {
                         rawFrame = RawArchive.createFrame(meta.archiveKey, image, capturedCharacteristics,
                                 result, capturedOrientation, capturedAspect);
-                        rawFrame.previewMidTarget = recipe.previewMidTarget;
-                        rawFrame.preview = recipe.preview;
-                    // The automatic motion policy uses sensor controls without changing user intent.
-                    if (recipe.automaticExposure) rawFrame.manualExposure = false;
+                        applyPreviewReference(rawFrame, recipe, result);
+                        // The automatic motion policy uses sensor controls without changing user intent.
+                        if (recipe.automaticExposure) rawFrame.manualExposure = false;
                         try {
                             developed = RawDeveloper.develop(rawFrame, captureLook, 0);
                         } catch (IllegalArgumentException | OutOfMemoryError resolutionError) {
@@ -6423,6 +6421,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             }
         }, cameraHandler);
+    }
+
+    private static void applyPreviewReference(RawArchive.Frame frame, CaptureRecipe recipe, CaptureResult result) {
+        // A flash changes the scene after the preview was sampled.
+        Integer flash = result == null ? null : result.get(CaptureResult.FLASH_STATE);
+        if (flash != null && (flash == CaptureResult.FLASH_STATE_FIRED
+                || flash == CaptureResult.FLASH_STATE_PARTIAL)) return;
+        frame.previewMidTarget = recipe.previewMidTarget;
+        frame.preview = recipe.preview;
     }
 
     private PreviewReference samplePreviewReference() {

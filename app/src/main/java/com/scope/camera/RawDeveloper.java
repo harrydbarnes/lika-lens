@@ -842,9 +842,10 @@ final class RawDeveloper {
             }
             if (prep.match != null) {
                 float y = Math.max(0f, .2126f * lr + .7152f * lg + .0722f * lb);
-                float warm = PreviewReference.warmWeight(lr, lg, lb);
+                float warm = prep.match.warmGain > prep.match.shadeGain || prep.match.blue > 0f
+                        ? PreviewReference.warmWeight(lr, lg, lb) : 0f;
                 lgain = prep.match.localGain(y, lgain, warm);
-                if (warm > 0 && prep.applySkinProtection && prep.brainId != BRAIN_ID_MONO
+                if (warm > 0 && prep.match.blue > 0 && prep.applySkinProtection && prep.brainId != BRAIN_ID_MONO
                         && prep.look.whiteBalanceKelvin == 0 && prep.look.tint == 0) {
                     float restore = prep.match.blue * warm * smoothstep(.01f, .04f, y)
                             * (1f - smoothstep(.24f, .55f, y));

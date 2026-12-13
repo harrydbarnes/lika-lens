@@ -113,8 +113,10 @@ final class PreviewReference {
         float localGain(float y, float local, float weight) {
             // Compare against the existing local lift to avoid applying the exposure twice.
             float requested = shadeGain + Math.max(0f, warmGain - shadeGain) * weight;
-            float lift = (requested - 1f) * ramp(.004f, .025f, y) / (1f + 16f * y * y);
-            if (local >= 1f) local = Math.max(local, 1f + lift);
+            if (requested > local && local >= 1f) {
+                float lift = (requested - 1f) * ramp(.004f, .025f, y) / (1f + 16f * y * y);
+                local = Math.max(local, 1f + lift);
+            }
             // A bright pixel inside a dark grid cell should not inherit the shadow boost.
             if (local > 1f && y > .20f) {
                 float excess = (y - .20f) * 3f;
