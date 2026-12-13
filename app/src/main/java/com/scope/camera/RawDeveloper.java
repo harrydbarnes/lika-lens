@@ -388,7 +388,7 @@ final class RawDeveloper {
                             ? this.safeContrast
                             : clamp(this.safeContrast * 0.94f, 0.86f, 1.25f);
                 } else if (this.brainId == BRAIN_ID_KODACHROME) {
-                    this.toeContrast = clamp(this.safeContrast * 0.94f, 0.95f, 1.38f);
+                    this.toeContrast = clamp(this.safeContrast * 0.84f, 0.95f, 1.20f);
                 } else if (this.brainId == BRAIN_ID_BLEACH) {
                     this.toeContrast = clamp(this.safeContrast * 0.96f, 1.05f, 1.45f);
                 } else if (this.brainId == BRAIN_ID_FUJI_ETERNA) {
@@ -2052,12 +2052,13 @@ final class RawDeveloper {
         blur(logY, tmp, lgW, lgH, true);
         blur(tmp, logY, lgW, lgH, false);
 
-        float brainRecoveryScale = brainId == BRAIN_ID_BLEACH ? 0.45f
-                : brainId == BRAIN_ID_KODACHROME ? 0.70f : 1.0f;
         // A broad bright area warrants extra foreground lift. Isolated stage lights do not.
         int brightCells = 0;
         for (float y : logY) if (y > -.60f) brightCells++;
         float backlight = smoothstep(.08f, .32f, brightCells / (float) logY.length);
+        // Keep Koda's dense low-key look, but allow full recovery beneath a broad bright sky.
+        float brainRecoveryScale = brainId == BRAIN_ID_BLEACH ? 0.45f
+                : brainId == BRAIN_ID_KODACHROME ? 0.70f + 0.30f * backlight : 1.0f;
         float[] gainGrid = new float[logY.length];
         float exposureIntent = (float) Math.pow(2.0, Math.min(0f, frame.aeCompensationEv));
         float shadowConf = shadowRecoveryConfidence(frame.sensitivityIso);
@@ -2437,9 +2438,9 @@ final class RawDeveloper {
             } else if (brainId == BRAIN_ID_KODACHROME) {
                 // Kodachrome 64: crisp neutral-cool D-max shadows, warm crimson-gold midtones, clean ivory shoulder
                 float warmSceneGate = prep.ambientWarmthFactor * alreadyWarmAtten;
-                bb -= 0.003f * shadowWeight * warmthGate;
+                bb -= 0.003f * shadowWeight * warmthGate * (1f - midWarmGate);
                 a += 0.009f * midBell * midWarmGate * warmSceneGate;
-                bb += 0.006f * midBell * midWarmGate * warmSceneGate;
+                bb += 0.014f * midBell * midWarmGate * warmSceneGate;
                 a += 0.002f * highlightBell * warmSceneGate;
                 bb += 0.004f * highlightBell * warmSceneGate;
             } else if (brainId == BRAIN_ID_FUJI_ETERNA) {
