@@ -32,6 +32,7 @@ public class LookRecipeControl {
     public static final int TYPE_VIGNETTE = 11;
     public static final int TYPE_WARMTH = 12;
     public static final int TYPE_COLOR_ROLL_OFF = 13;
+    public static final int TYPE_TINT = 15;
     public static final int TYPE_LUT_INTENSITY = 14;
 
     private static final int ACCENT = 0xffd7b574;
@@ -66,6 +67,7 @@ public class LookRecipeControl {
     }
 
     public static int getControlMin(int type) {
+        if (type == TYPE_TINT) return -50;
         if (type == TYPE_EXPOSURE) return -20;
         if (type == TYPE_CONTRAST || type == TYPE_SATURATION) return 50;
         return 0;
@@ -117,6 +119,7 @@ public class LookRecipeControl {
             case TYPE_CONTRAST:
             case TYPE_SATURATION:
                 return String.format(Locale.US, "%.2f", value / 100f);
+            case TYPE_TINT: return value == 0 ? "0" : value > 0 ? "M +" + value : "G +" + (-value);
             case TYPE_WARMTH:
                 return value == 50 ? "0" : value > 50 ? "WARM +" + (value - 50) : "COOL " + (50 - value);
             default:
@@ -139,6 +142,7 @@ public class LookRecipeControl {
             case TYPE_SHARPENING: look.sharpening = value / 100f; break;
             case TYPE_CHROMA_NR: look.chromaNr = value / 100f; break;
             case TYPE_VIGNETTE: look.vignette = value / 100f; break;
+            case TYPE_TINT: look.tint = value; break;
             case TYPE_WARMTH: look.warmth = (value - 50) / 50f; break;
             case TYPE_COLOR_ROLL_OFF: look.colorRollOff = value / 100f; break;
             case TYPE_LUT_INTENSITY: look.lutIntensity = value / 100f; break;

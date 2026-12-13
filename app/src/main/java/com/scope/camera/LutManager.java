@@ -79,7 +79,13 @@ final class LutManager {
          * @return 32-bit ARGB packed integer (0xFFRRGGBB)
          */
         public int applyToRgb(float r, float g, float b, float intensity) {
+            return sample(r, g, b, intensity, null);
+        }
+
+        // The RAW pipeline supplies a reusable float destination to avoid an 8-bit round trip.
+        int sample(float r, float g, float b, float intensity, float[] dest) {
             if (intensity <= 0.001f) {
+                if (dest != null) { dest[0] = r; dest[1] = g; dest[2] = b; return 0; }
                 int ir = (int) (Math.max(0f, Math.min(1f, r)) * 255f + 0.5f);
                 int ig = (int) (Math.max(0f, Math.min(1f, g)) * 255f + 0.5f);
                 int ib = (int) (Math.max(0f, Math.min(1f, b)) * 255f + 0.5f);
@@ -153,6 +159,12 @@ final class LutManager {
             float outG = intensity >= 0.999f ? lutG : (g + (lutG - g) * intensity);
             float outB = intensity >= 0.999f ? lutB : (b + (lutB - b) * intensity);
 
+            if (dest != null) {
+                dest[0] = Math.max(0f, Math.min(1f, outR));
+                dest[1] = Math.max(0f, Math.min(1f, outG));
+                dest[2] = Math.max(0f, Math.min(1f, outB));
+                return 0;
+            }
             int ir = (int) (Math.max(0f, Math.min(1f, outR)) * 255f + 0.5f);
             int ig = (int) (Math.max(0f, Math.min(1f, outG)) * 255f + 0.5f);
             int ib = (int) (Math.max(0f, Math.min(1f, outB)) * 255f + 0.5f);

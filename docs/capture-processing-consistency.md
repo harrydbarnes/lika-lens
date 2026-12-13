@@ -142,3 +142,13 @@ Before releasing to users, test a real camera device:
 ## Preview and profile regression checks
 
 The preview cube reuses the 33 linearised axis values. Compare the cube with direct sRGB evaluation after rapid changes of look and exposure. Scrub temperature, release and check the final frame against a reopened copy. For RAW without a capture colour transform, check D50, D65 and D75 profiles in both orders. Equal nominal temperatures select the first profile to avoid division by zero.
+
+## Motion and colour update
+
+Easy-mode stills use 64×48 preview changes in dim light. Unknown or stale scene motion blocks Auto night integration. Moving RAW subjects can trade up to two stops of ISO for a shorter shutter (target 8 ms, ISO ceiling 6400). A quiet handheld scene can use two frames and a stationary Auto RAW stack uses three metered frames on manual-sensor devices. Always retains its deliberate long exposures. Check AE lock, flash, unsupported sensors and manual controls separately. The first DNG remains a single reference exposure.
+
+New v6 archives add two calibrated XYZ-to-sensor profiles. Readers accept v1–5 and use relative AWB correction when input profiles are missing. Auto preserves the captured gains. Manual temperature estimates a Planckian white and interpolates available input profiles in reciprocal Kelvin. Tint is a luminance-normalised linear adjustment after the scene cache. Legacy recipes default to zero tint. Existing files stay untouched, re-rendering uses the current engine and can differ.
+
+RAW grading uses float LUT samples and display-encoded RGB10 in one int through spatial operations. Dither once before ARGB8 output. SceneLight retains bounded, horizontally pooled scene peaks before local adjustment. It drives the two scatter radii and a capped HDR/SDR gain estimate. This is a rendering choice, not a measured HDR master. Spatial blending remains display-referred. The six looks are artistic interpretations, not measured emulsion profiles.
+
+Device validation: compare static and moving subjects with a backlit window, moving pet in dim light, coloured LEDs and stage flicker. Check shutter lag, brightness, banding, double edges, skin and small light sources. Record memory and render time on the same originals before/after. Check P3 colour and HDR gainmap on saved and reopened images with and without borders. Verify manual Kelvin and Tint across preview, saved copies and reopened edits.

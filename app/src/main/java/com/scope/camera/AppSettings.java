@@ -81,6 +81,7 @@ final class AppSettings {
     static final String FLASH = "flash";
     static final String PIVOT = "pivot";
     static final String EXPOSURE = "exposure_ev_tenths";
+    static final String TINT = "wb_tint";
     static final String WARMTH = "warmth";
     static final String EXPOSURE_MODE = "exposure_mode";
     static final String MANUAL_SHUTTER = "manual_shutter";
@@ -206,6 +207,7 @@ final class AppSettings {
     static final List<String> ALL_ADJUST_CONTROLS = Collections.unmodifiableList(Arrays.asList(
             EXPOSURE,
             WARMTH,
+            TINT,
             HIGHLIGHTS,
             SHADOWS,
             CONTRAST,
@@ -226,6 +228,7 @@ final class AppSettings {
     static final List<String> DEFAULT_ADJUST_CONTROLS = Collections.unmodifiableList(Arrays.asList(
             EXPOSURE,
             WARMTH,
+            TINT,
             HIGHLIGHTS,
             SHADOWS,
             CONTRAST,
@@ -579,6 +582,7 @@ final class AppSettings {
 
     static String adjustControlLabel(String key) {
         if (EXPOSURE.equals(key)) return "Exposure trim";
+        if (TINT.equals(key)) return "Tint";
         if (WARMTH.equals(key)) return "Warmth shift";
         if (HIGHLIGHTS.equals(key)) return "Highlights";
         if (SHADOWS.equals(key)) return "Shadows";

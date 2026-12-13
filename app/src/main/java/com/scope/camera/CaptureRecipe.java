@@ -9,6 +9,7 @@ final class CaptureRecipe {
     final RawDeveloper.Look look;
     final String photoOutput;
     final float previewMidTarget;
+    final boolean automaticExposure;
 
     CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
                   String photoOutput) {
@@ -17,6 +18,12 @@ final class CaptureRecipe {
 
     CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
                   String photoOutput, float previewMidTarget) {
+        this(characteristics, orientation, look, photoOutput, previewMidTarget, false);
+    }
+
+    CaptureRecipe(CameraCharacteristics characteristics, int orientation, RawDeveloper.Look look,
+                  String photoOutput, float previewMidTarget, boolean automaticExposure) {
+        this.automaticExposure = automaticExposure;
         this.previewMidTarget = previewMidTarget;
         this.characteristics = characteristics;
         this.orientation = orientation;

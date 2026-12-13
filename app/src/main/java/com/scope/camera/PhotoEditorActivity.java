@@ -200,6 +200,7 @@ public class PhotoEditorActivity extends Activity {
             look.vignette = 0.0f;
             look.exposureEv = 0.0f;
             look.whiteBalanceKelvin = 0;
+            look.tint = 0;
             look.highlights = 0.50f;
             look.shadows = 0.50f;
             look.pivot = 0.20f;
@@ -461,6 +462,7 @@ public class PhotoEditorActivity extends Activity {
             }
         } else if ("Colour".equals(activeTab)) {
             addControl("White balance", "K", 1, 0, 44, look.whiteBalanceKelvin <= 0 ? 0 : 1 + (look.whiteBalanceKelvin - 3200) / 100);
+            addControl("Tint", "", LookRecipeControl.TYPE_TINT, -50, 50, look.tint);
             addControl("Warmth shift", "", 12, 0, 100, Math.round(look.warmth * 50f + 50f));
             addControl("Colour intensity", "", 3, 50, 160, Math.round(look.saturation * 100));
             addControl("Saturated colour roll-off", "", 13, 0, 100, Math.round(look.colorRollOff * 100));
@@ -935,7 +937,7 @@ public class PhotoEditorActivity extends Activity {
 
     private String thumbCacheKey(String brainName) {
         String aspect = look.aspectRatio != null ? look.aspectRatio : (frame != null ? frame.aspectRatio : "4:3");
-        return brainName + "|" + aspect + "|" + look.flipHorizontal;
+        return presetLook(brainName).toJson() + "|" + aspect;
     }
 
     private void loadSource() {
@@ -1254,6 +1256,7 @@ public class PhotoEditorActivity extends Activity {
                             if (recipe.whiteBalanceKelvin == look.whiteBalanceKelvin) thumbSceneCache = prepared;
                             scene = prepared;
                         }
+                        if (generation != thumbnailGeneration) return;
                         bitmap = scene != null
                                 ? RawDeveloper.developFromLinear(scene, recipe)
                                 : RawDeveloper.develop(source, recipe, LOOK_THUMB_MAX_DIM);
