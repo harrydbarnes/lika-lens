@@ -2500,6 +2500,19 @@ final class RawDeveloper {
             a = beforeA + (a - beforeA) * tintWeight;
             bb = beforeB + (bb - beforeB) * tintWeight;
         }
+        // Rosy midtones can sit outside the orange skin lobe. Ease the red axis
+        // after dye rendering, retaining peach warmth and leaving vivid reds alone.
+        if (brainId == BRAIN_ID_KODACHROME && prep.look.easyMode && prep.applySkinProtection
+                && a > .025f && bb > -.01f) {
+            float blush = smoothstep(-.06f, 0f, g - b)
+                    * smoothstep(.025f, .065f, a) * smoothstep(-.01f, .025f, bb)
+                    * (1f - smoothstep(.48f, .80f, sinH))
+                    * (1f - smoothstep(.115f, .18f, rawChroma))
+                    * smoothstep(.43f, .64f, lightness) * (1f - smoothstep(.78f, .91f, lightness));
+            a *= 1f - .32f * blush;
+            bb += .005f * blush;
+            lightness += .039f * blush;
+        }
         lightness = clamp(lightness, 0f, 1f);
 
         float lp = lightness + .39633778f*a + .21580376f*bb;

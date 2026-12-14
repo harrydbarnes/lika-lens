@@ -168,3 +168,5 @@ Use the same pre-look TextureView sample for centre-weighted midtones, unweighte
 ### Koda sunset and indoor portrait
 
 Check a pink sky over a dark garden. Compare the red channel and cloud texture, roof detail and grass above black. Check a shaded portrait with a ceiling bulb and fairy lights. Look for continuous gradients around the bulb as the framing moves, peach skin, separated red decorations and a clean black point. Repeat with skin protection disabled, high ISO and an isolated stage light. Check all looks for abrupt changes where interpolated gain crosses unity. Use paired images from the same build and retain the Lika RAW archive for replay. A separate camera's DNG cannot reproduce the Lika exposure.
+
+For Koda Easy Mode, compare rosy cheeks and forehead in mixed café lighting against white clothing. Check the change with skin protection on and off in both preview and saved output. Check pink skies and saturated red fabric separately. This is a colour-range adjustment and can affect similarly coloured objects.

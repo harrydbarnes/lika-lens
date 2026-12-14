@@ -378,6 +378,24 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void kodaRosyMidtonesStayPeachInPreviewAndRaw() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.brain = AppSettings.BRAIN_KODACHROME;
+        look.easyMode = true;
+        look.grain = 0f;
+        for (boolean display : new boolean[]{false, true}) {
+            RawDeveloper.PreparedLook prep = new RawDeveloper.PreparedLook(look, null, null, display);
+            int rosy = RawDeveloper.renderPreparedLook(.52f, .23f, .22f, prep, 0, 0, 1);
+            int r = (rosy >> 16) & 255, g = (rosy >> 8) & 255, b = rosy & 255;
+            org.junit.Assert.assertTrue(r - g >= 45 && r - g <= 76 && g - b >= 10 && g - b <= 30);
+            int ribbon = RawDeveloper.renderPreparedLook(.63f, .03f, .04f, prep, 0, 0, 1);
+            org.junit.Assert.assertTrue(((ribbon >> 16) & 255) - ((ribbon >> 8) & 255) > 110);
+            int sky = RawDeveloper.renderPreparedLook(.78f, .25f, .43f, prep, 0, 0, 1);
+            org.junit.Assert.assertTrue((sky & 255) - ((sky >> 8) & 255) >= 28);
+        }
+    }
+
+    @Test
     public void lightSurroundIsContinuousAcrossLocalGainBoundary() {
         PreviewReference.Match match = new PreviewReference.Match();
         match.shadeGain = 1.55f;
