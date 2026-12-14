@@ -783,7 +783,7 @@ final class RawDeveloper {
             case 270: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dy)); sy = Math.min(height - 1, (int) dx); break;
             default: sx = Math.min(width - 1, (int) dx); sy = Math.min(height - 1, (int) dy); break;
         }
-        if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb);
+        if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb, cleanup);
         else demosaicPixel(rawShorts, frame, white, sx, sy, rgb, cleanup);
         float rawR = rgb[0], rawG = rgb[1], rawB = rgb[2];
         float r = rawR, g = rawG, b = rawB;
@@ -1663,15 +1663,15 @@ final class RawDeveloper {
 
     /** Fast downscaled 2x2 Bayer quad sampler: reads each quad directly, averaging G1+G2 for zero aliasing. */
     private static void sampleQuad(short[] raw, RawArchive.Frame frame, float white,
-                                   int sx, int sy, float[] rgbOut) {
+                                   int sx, int sy, float[] rgbOut, float cleanup) {
         int qx = Math.min(frame.width - 2, sx & ~1);
         int qy = Math.min(frame.height - 2, sy & ~1);
         if (qx < 0) qx = 0;
         if (qy < 0) qy = 0;
-        float v00 = rawValue(raw, frame, white, qx, qy);
-        float v10 = rawValue(raw, frame, white, qx + 1, qy);
-        float v01 = rawValue(raw, frame, white, qx, qy + 1);
-        float v11 = rawValue(raw, frame, white, qx + 1, qy + 1);
+        float v00 = sensorSite(raw, frame, white, qx, qy, cleanup);
+        float v10 = sensorSite(raw, frame, white, qx + 1, qy, cleanup);
+        float v01 = sensorSite(raw, frame, white, qx, qy + 1, cleanup);
+        float v11 = sensorSite(raw, frame, white, qx + 1, qy + 1, cleanup);
         switch (frame.cfa) {
             case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG:
                 rgbOut[0] = v10; rgbOut[1] = 0.5f * (v00 + v11); rgbOut[2] = v01; break;
@@ -1684,7 +1684,15 @@ final class RawDeveloper {
         }
     }
 
-    /** Single-pass 5x5 Hamilton-Adams edge-directed Bayer demosaicing with diagonal chroma weighting. */
+    private static float sensorSite(short[] raw, RawArchive.Frame frame, float white, int x, int y, float cleanup) {
+        float value = rawValue(raw, frame, white, x, y);
+        if (cleanup > 0f && value < .35f && x >= 2 && y >= 2 && x + 2 < frame.width && y + 2 < frame.height) {
+            value = cleanSite(value, rawValue(raw, frame, white, x - 2, y), rawValue(raw, frame, white, x + 2, y),
+                    rawValue(raw, frame, white, x, y - 2), rawValue(raw, frame, white, x, y + 2), cleanup);
+        }
+        return value;
+    }
+
     static float sensorCleanup(Look look, RawArchive.Frame frame) {
         if (!look.easyMode || look.chromaNr <= 0f) return 0f;
         return smoothstep(320f, 2400f, frame.sensitivityIso) * Math.min(1f, look.chromaNr / .15f);
@@ -1699,6 +1707,7 @@ final class RawDeveloper {
         return centre + weight * (.25f * (left + right + up + down) - centre);
     }
 
+    /** Single-pass 5x5 Hamilton-Adams edge-directed Bayer demosaicing with diagonal chroma weighting. */
     private static void demosaicPixel(short[] raw, RawArchive.Frame frame, float white,
                                       int x, int y, float[] rgbOut, float cleanup) {
         int w = frame.width, h = frame.height;
@@ -1710,11 +1719,7 @@ final class RawDeveloper {
         float c10 = rawValue(raw, frame, white, x, ym);
         float c20 = rawValue(raw, frame, white, xp, ym);
         float c01 = rawValue(raw, frame, white, xm, y);
-        float c11 = rawValue(raw, frame, white, x, y);
-        if (cleanup > 0f && c11 < .35f && x >= 2 && y >= 2 && x + 2 < w && y + 2 < h) {
-            c11 = cleanSite(c11, rawValue(raw, frame, white, x - 2, y), rawValue(raw, frame, white, x + 2, y),
-                    rawValue(raw, frame, white, x, y - 2), rawValue(raw, frame, white, x, y + 2), cleanup);
-        }
+        float c11 = sensorSite(raw, frame, white, x, y, cleanup);
         float c21 = rawValue(raw, frame, white, xp, y);
         float c02 = rawValue(raw, frame, white, xm, yp);
         float c12 = rawValue(raw, frame, white, x, yp);
@@ -1958,7 +1963,7 @@ final class RawDeveloper {
                     case 270: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dy)); sy = Math.min(height - 1, (int) dx); break;
                     default: sx = Math.min(width - 1, (int) dx); sy = Math.min(height - 1, (int) dy); break;
                 }
-                if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb);
+                if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb, 0f);
                 else demosaicPixel(rawShorts, frame, white, sx, sy, rgb, 0f);
                 float r = rgb[0], g = rgb[1], b = rgb[2];
                 if (applyLsm) {

@@ -165,12 +165,13 @@ Use the same pre-look TextureView sample for centre-weighted midtones, unweighte
 - Repeat with tungsten, a dim room, isolated LEDs and deliberate negative EV. Check for noisy black lift, halos and colour shifts. Confirm manual exposure bypasses reference fitting and manual WB/tint bypass the colour adjustment.
 - Compare capture, cached editor and full-size copy. Reopen v6 and v7 originals. Test both stacked and single RAW, flash, rotated crops, P3 and HDR. Validate on device before claiming preview agreement.
 
+
+### Easy motion and indoor noise
+
+Compare slow head turns, walking, running and still scenes at the same illumination. Check EXIF exposure and ISO, shutter lag, next-shot readiness, LED banding, fine texture and double edges. Rear Auto flash may adapt only with a recent converged auto-flash reading. Verify flash-required, searching, screen flash, torch, AE lock and manual exposures. With auto night integration and a steady phone, compare noisy two-frame shots against a single frame. Fast motion should stay single. Check that the first RAW frame supplies moving edges and shaded detail survives cleanup.
+
 ### Koda sunset and indoor portrait
 
 Check a pink sky over a dark garden. Compare the red channel and cloud texture, roof detail and grass above black. Check a shaded portrait with a ceiling bulb and fairy lights. Look for continuous gradients around the bulb as the framing moves, peach skin, separated red decorations and a clean black point. Repeat with skin protection disabled, high ISO and an isolated stage light. Check all looks for abrupt changes where interpolated gain crosses unity. Use paired images from the same build and retain the Lika RAW archive for replay. A separate camera's DNG cannot reproduce the Lika exposure.
 
 For Koda Easy Mode, compare rosy cheeks and forehead in mixed café lighting against white clothing. Check the change with skin protection on and off in both preview and saved output. Check pink skies and saturated red fabric separately. This is a colour-range adjustment and can affect similarly coloured objects.
-
-### Easy motion and indoor noise
-
-Compare slow head turns, walking, running and still scenes at the same illumination. Check EXIF exposure and ISO, shutter lag, next-shot readiness, LED banding, fine texture and double edges. Rear Auto flash may adapt only with a recent converged auto-flash reading. Verify flash-required, searching, screen flash, torch, AE lock and manual exposures. With auto night integration and a steady phone, compare noisy two-frame shots against a single frame. Fast motion should stay single. Check that the first RAW frame supplies moving edges and shaded detail survives cleanup.
