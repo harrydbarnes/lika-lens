@@ -456,7 +456,19 @@ final class NightStacker {
                     int s = samples[sy * width + sx] & 0xffff;
                     int diff = Math.abs(s - b);
                     int lutIdx = (int) Math.min(255L, (b * scale) >>> 16);
-                    int w = temporalTukeyWeight(diff, lut[lutIdx]);
+                    // Reject a moving edge as a Bayer neighbourhood, even if one
+                    // channel happens to match the reference at this pixel.
+                    int tolerance = lut[lutIdx];
+                    if (x > 0 && x + 1 < width && sx > 0 && sx + 1 < width
+                            && y > 0 && y + 1 < height && sy > 0 && sy + 1 < height) {
+                        int other = sy * width + sx;
+                        int residual = Math.abs((base[idx-1] & 65535) - (samples[other-1] & 65535))
+                                + Math.abs((base[idx+1] & 65535) - (samples[other+1] & 65535))
+                                + Math.abs((base[idx-width] & 65535) - (samples[other-width] & 65535))
+                                + Math.abs((base[idx+width] & 65535) - (samples[other+width] & 65535));
+                        diff = Math.max(diff, residual / 2);
+                    }
+                    int w = temporalTukeyWeight(diff, tolerance);
                     if (w > 0) {
                         wSum[idx] += s * w;
                         wtSum[idx] = (short) ((wtSum[idx] & 0xffff) + w);

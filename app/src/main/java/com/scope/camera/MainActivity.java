@@ -536,12 +536,18 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 pendingNewSessionFirstTimestamp = ts != null ? ts : 0L;
                 pendingNewSessionStarted = true;
             }
+            boolean clearFlash = Integer.valueOf(CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                    .equals(result.get(CaptureResult.CONTROL_AE_MODE))
+                    && Integer.valueOf(CaptureResult.CONTROL_AE_STATE_CONVERGED)
+                    .equals(result.get(CaptureResult.CONTROL_AE_STATE));
             Long exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
             Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+            autoFlashClear = false;
             if (exposure != null && exposure > 0L && iso != null && iso > 0) {
                 lastMeteredExposureNs = exposure;
                 lastMeteredIso = iso;
                 meterUpdatedAt = SystemClock.elapsedRealtime();
+                autoFlashClear = clearFlash;
                 if (VideoRecordingCoordinator.canAutoEngage180Shutter(
                         videoMode, video180Active, aeLocked, isVideo180Requested(), manualSupported)) {
                     maybeEngageVideo180FromMetered(exposure, iso);
@@ -662,6 +668,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private volatile int video180Iso = 0;
     private volatile int video180EffectiveFps = 24;
     private volatile boolean video180FallbackNotified = false;
+    private volatile boolean autoFlashClear;
     private volatile long meterUpdatedAt; // monotonic timestamp of the latest valid exposure pair
     private volatile long lastMeteredExposureNs = 0L;
     private volatile int lastMeteredIso = 0;
@@ -739,7 +746,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 final boolean wantPalm = prefPalmTimer
                         && !videoMode && !videoState.isRecordingOrPaused() && !stillCaptureState.isBusy();
                 final boolean want180Luma = videoMode && video180Active && !aeLocked && isVideo180Requested();
-                final boolean track = !videoMode && lastMeteredExposureNs > 10_000_000L && !stillCaptureState.isBusy();
+                final boolean track = !videoMode && lastMeteredExposureNs > 4_000_000L && !stillCaptureState.isBusy();
                 if (!track && !wantHist && !wantZebra && !wantPeak && !wantDirty && !wantPalm && !want180Luma) {
                     tv.postDelayed(this, 300L);
                     return;
@@ -759,7 +766,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         if (!wantHist && !wantZebra && !wantPeak && !wantDirty && !wantPalm && !want180Luma) {
                             sample.recycle();
                             exposureAidBusy.set(false);
-                            tv.postDelayed(this, 150L);
+                            tv.postDelayed(this, 100L);
                             return;
                         }
                         final Bitmap sampleRef = sample;
@@ -786,7 +793,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
                 long nextDelay = (wantHist || wantZebra || wantPeak || wantPalm) ? 120L
-                        : track ? 150L : want180Luma ? 320L : 2000L;
+                        : track ? 100L : want180Luma ? 320L : 2000L;
                 tv.postDelayed(this, nextDelay);
                 return;
             }
@@ -6205,18 +6212,25 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     samplePreviewReference(), !manualExposure);
             if (!astroSetting.startsWith("Always") && (aeLocked || SystemClock.elapsedRealtime() - meterUpdatedAt > 300))
                 isAstro = false;
-            boolean handheld = rawCapture && manualSupported && !manualExposure && !aeLocked
-                    && captureLook.easyMode && "Off".equals(flashMode) && astroSetting.startsWith("Auto")
-                    && characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) != null
-                    && characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) != null
-                    && !isAstro && meteredIso >= 640 && meteredExposure >= 12_000_000L
+            long now = SystemClock.elapsedRealtime();
+            int speed = sceneMotion.speed(now);
+            boolean adapt = rawCapture && manualSupported && !manualExposure && !aeLocked
+                    && captureLook.easyMode && !timerTorchActive && !isAstro
+                    && SceneMotion.canAdapt(flashMode, !isFrontCamera(), autoFlashClear, now - meterUpdatedAt);
+            Range<Long> times = adapt ? characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) : null;
+            Range<Integer> sensitivities = adapt ? characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) : null;
+            long[] action = times == null || sensitivities == null ? null :
+                    SceneMotion.action(meteredExposure, meteredIso, times.getLower(), sensitivities.getUpper(), speed);
+            if (action != null && (!times.contains(action[0]) || !sensitivities.contains((int) action[1]))) action = null;
+            boolean handheld = times != null && sensitivities != null && astroSetting.startsWith("Auto")
                     && meteredExposure <= 40_000_000L && deviceStabilityScore < 1.5f
-                    && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.STILL
-                    && SystemClock.elapsedRealtime() - meterUpdatedAt <= 300
-                    && !AppSettings.isDngOnly(recipe.photoOutput);
+                    && !AppSettings.isDngOnly(recipe.photoOutput)
+                    && ((sceneMotion.read(now) == SceneMotion.STILL && meteredIso >= 640 && meteredExposure >= 12_000_000L)
+                        || (action != null && speed != SceneMotion.FAST && action[1] >= 800));
             if (isAstro || handheld) {
-                // The RAW accumulator uses the first exposure as a reference for moving regions.
-                performNightBurstCapture(target, rawCapture, recipe, astroSetting, meteredExposure, meteredIso, handheld);
+                performNightBurstCapture(target, rawCapture, recipe, astroSetting,
+                        action == null ? meteredExposure : action[0],
+                        action == null ? meteredIso : (int) action[1], handheld);
                 return;
             }
             CaptureRequest.Builder still = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
@@ -6225,18 +6239,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             still.set(CaptureRequest.JPEG_ORIENTATION, capturedOrientation);
             setFocusMode(still);
             setFlash(still, false);
-            if (rawCapture && manualSupported && !manualExposure && !aeLocked && "Off".equals(flashMode)
-                    && SystemClock.elapsedRealtime() - meterUpdatedAt <= 300
-                    && captureLook.easyMode && sceneMotion.read(SystemClock.elapsedRealtime()) == SceneMotion.MOVING) {
-                Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
-                Range<Integer> sensitivities = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
-                long[] action = times == null || sensitivities == null ? null :
-                        SceneMotion.action(meteredExposure, meteredIso, times.getLower(), sensitivities.getUpper());
-                if (action != null && times.contains(action[0]) && sensitivities.contains((int) action[1])) {
-                    still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
-                    still.set(CaptureRequest.SENSOR_EXPOSURE_TIME, action[0]);
-                    still.set(CaptureRequest.SENSOR_SENSITIVITY, (int) action[1]);
-                }
+            if (action != null) {
+                still.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                still.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+                still.set(CaptureRequest.SENSOR_EXPOSURE_TIME, action[0]);
+                still.set(CaptureRequest.SENSOR_SENSITIVITY, (int) action[1]);
             }
             applyOpticalSettings(still, false);
             if (!isManualFocusActive() && focusMode != FocusMode.LOCKED
@@ -6336,7 +6343,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             frameReq.set(CaptureRequest.CONTROL_AWB_LOCK, true);
             frameReq.set(CaptureRequest.JPEG_ORIENTATION, recipe.orientation);
             setFocusMode(frameReq);
-            setFlash(frameReq, false);
+            if (handheld) frameReq.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+            else setFlash(frameReq, false);
             applyOpticalSettings(frameReq, false);
             if (singleAf) {
                 frameReq.set(CaptureRequest.CONTROL_AF_TRIGGER,
@@ -8797,7 +8805,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
         } else if (mode.startsWith("Torch")) {
             builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-        } else if (!preview && mode.startsWith("Auto")
+        } else if ((!preview || (!videoMode && !isFrontCamera())) && mode.startsWith("Auto")
                 && !AppSettings.get(this, AppSettings.EXPOSURE_MODE, "Auto exposure").startsWith("Manual")) {
             builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH);
             builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
