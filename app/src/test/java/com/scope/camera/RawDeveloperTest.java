@@ -378,6 +378,56 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void kodaRosyMidtonesStayPeachInPreviewAndRaw() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.brain = AppSettings.BRAIN_KODACHROME;
+        look.easyMode = true;
+        look.grain = 0f;
+        for (boolean display : new boolean[]{false, true}) {
+            RawDeveloper.PreparedLook prep = new RawDeveloper.PreparedLook(look, null, null, display);
+            int rosy = RawDeveloper.renderPreparedLook(.52f, .23f, .22f, prep, 0, 0, 1);
+            int r = (rosy >> 16) & 255, g = (rosy >> 8) & 255, b = rosy & 255;
+            org.junit.Assert.assertTrue(r - g >= 45 && r - g <= 76 && g - b >= 10 && g - b <= 30);
+            int ribbon = RawDeveloper.renderPreparedLook(.63f, .03f, .04f, prep, 0, 0, 1);
+            org.junit.Assert.assertTrue(((ribbon >> 16) & 255) - ((ribbon >> 8) & 255) > 110);
+            int sky = RawDeveloper.renderPreparedLook(.78f, .25f, .43f, prep, 0, 0, 1);
+            org.junit.Assert.assertTrue((sky & 255) - ((sky >> 8) & 255) >= 28);
+        }
+    }
+
+    @Test
+    public void lightSurroundIsContinuousAcrossLocalGainBoundary() {
+        PreviewReference.Match match = new PreviewReference.Match();
+        match.shadeGain = 1.55f;
+        match.warmGain = 2f;
+        for (float warm : new float[]{0f, .5f, 1f}) {
+            for (float y : new float[]{0f, .04f, .15f, .35f, .7f}) {
+                float below = match.localGain(y, .99999f, warm);
+                float above = match.localGain(y, 1.00001f, warm);
+                assertEquals(below, above, .0001f);
+            }
+        }
+    }
+
+    @Test
+    public void kodaKeepsRoseSkyDetailAndOpensWarmShadedSkin() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.brain = AppSettings.BRAIN_KODACHROME;
+        look.easyMode = true;
+        look.grain = 0f;
+        int skin = RawDeveloper.renderLook(.10f, .05f, .016f, look, 0, 0, 1);
+        int green = (skin >> 8) & 255;
+        org.junit.Assert.assertTrue(green >= 60 && (skin & 255) >= 28 && (skin & 255) < green);
+        int pink = RawDeveloper.renderLook(.74f, .21f, .37f, look, 0, 0, 1);
+        int cloud = RawDeveloper.renderLook(1.15f, .32f, .50f, look, 0, 0, 1);
+        for (int c : new int[]{pink, cloud}) {
+            int red = (c >> 16) & 255, blue = c & 255;
+            org.junit.Assert.assertTrue(red < 250 && red > blue && blue > ((c >> 8) & 255));
+        }
+        org.junit.Assert.assertTrue(((cloud >> 8) & 255) > ((pink >> 8) & 255) + 10);
+    }
+
+    @Test
     public void kodaKeepsShadedMidtonesCloseToPreviewAndWarmsGreys() {
         RawDeveloper.Look look = new RawDeveloper.Look();
         look.brain = AppSettings.BRAIN_KODACHROME;
