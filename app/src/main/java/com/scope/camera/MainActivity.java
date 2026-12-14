@@ -2053,28 +2053,25 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         WindowMetricsHelper.HeaderCutoutZones zones = WindowMetricsHelper.computeHeaderCutoutZones(
                 screenWidth, leftPad, rightPad, topSafe, dp(32), cutoutRect, dp(6), dp(50));
+        loupeToggleButton.setMinimumWidth(dp(50));
+        updateLoupeButtonUi();
         layoutHeaderButtons(leftHand, zones);
         if (zones.splitCenteredCutout) {
-            // Groups have fixed zones beside the camera and privacy indicator.
-            // Move the whole row below them when either group cannot fit.
             int unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
             headerLeftGroup.measure(unspecified, unspecified);
             headerRightGroup.measure(unspecified, unspecified);
-            if (headerLeftGroup.getMeasuredWidth() > zones.leftZoneWidth
-                    || headerRightGroup.getMeasuredWidth() > zones.rightZoneWidth) {
-                int lowerTop = cutoutRect == null ? topSafe : Math.max(topSafe, cutoutRect.bottom + dp(6));
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    WindowInsets insets = root.getRootWindowInsets();
-                    Rect privacy = insets == null ? null : insets.getPrivacyIndicatorBounds();
-                    if (privacy != null && !privacy.isEmpty()
-                            && privacy.bottom > lowerTop && privacy.top < lowerTop + dp(32)) {
-                        lowerTop = privacy.bottom + dp(6);
-                    }
+            // Shift the loupe to the other side of the camera when the privacy
+            // indicator leaves too little room. Keep the row at its original height.
+            if (!leftHand && !videoMode && loupeToggleButton.getVisibility() == View.VISIBLE
+                    && headerRightGroup.getMeasuredWidth() > zones.rightZoneWidth) {
+                headerRightGroup.removeView(loupeToggleButton);
+                addHeaderPill(headerLeftGroup, loupeToggleButton, dp(4));
+                headerLeftGroup.measure(unspecified, unspecified);
+                if (headerLeftGroup.getMeasuredWidth() > zones.leftZoneWidth) {
+                    // Use the labelled control as a compact icon when space is tight.
+                    setPillIcon(loupeToggleButton, R.drawable.ic_focus_loupe, 15, 0xffe9ede6, 0, "");
+                    loupeToggleButton.setMinimumWidth(dp(36));
                 }
-                headerLp.topMargin = lowerTop;
-                rightPad = dp(12) + Math.max(safeInsets.right, privacyRightInset(lowerTop));
-                layoutHeaderButtons(leftHand, WindowMetricsHelper.computeHeaderCutoutZones(
-                        screenWidth, leftPad, rightPad, lowerTop, dp(32), cutoutRect, dp(6), dp(50)));
             }
         }
         header.setPadding(leftPad, 0, rightPad, 0);
