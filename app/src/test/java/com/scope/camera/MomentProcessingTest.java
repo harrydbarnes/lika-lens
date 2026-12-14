@@ -5,6 +5,56 @@ import java.nio.ByteBuffer;
 import static org.junit.Assert.*;
 
 public class MomentProcessingTest {
+    @Test public void smallAndFastMovementChooseDifferentExposureBudgets() {
+        SceneMotion m = new SceneMotion();
+        int[] sample = new int[64*48];
+        m.sample(sample, 0);
+        java.util.Arrays.fill(sample, 0, 6, 0xff777777);
+        m.sample(sample, 100);
+        assertEquals(SceneMotion.SMALL, m.speed(110));
+        java.util.Arrays.fill(sample, 0, 320, 0xff777777);
+        m.sample(sample, 200);
+        assertEquals(SceneMotion.FAST, m.speed(215));
+        assertEquals(0, m.speed(700));
+        assertEquals(16_666_667L, SceneMotion.action(32_000_000L, 400, 1000, 6400, SceneMotion.SMALL)[0]);
+        assertArrayEquals(new long[]{4_000_000L, 3200}, SceneMotion.action(32_000_000L, 400, 1000, 6400, SceneMotion.FAST));
+        assertEquals(16_000_000L, SceneMotion.action(32_000_000L, 3200, 1000, 6400, SceneMotion.FAST)[0]);
+        assertTrue(SceneMotion.canAdapt("Auto", true, true, 100));
+        assertFalse(SceneMotion.canAdapt("Auto", true, false, 100));
+        assertFalse(SceneMotion.canAdapt("Auto", true, true, 301));
+        assertFalse(SceneMotion.canAdapt("Auto", false, true, 100));
+        assertFalse(SceneMotion.canAdapt("Torch", true, true, 100));
+    }
+
+    @Test public void sensorNoiseIsReducedWithoutBlendingAcrossEdges() {
+        assertTrue(RawDeveloper.cleanSite(.055f,.05f,.05f,.05f,.05f,1f) < .053f);
+        assertEquals(.055f, RawDeveloper.cleanSite(.055f,.05f,.3f,.05f,.05f,1f), 0f);
+        RawArchive.Frame f = new RawArchive.Frame();
+        RawDeveloper.Look l = new RawDeveloper.Look();
+        l.easyMode = true;
+        f.sensitivityIso = 400;
+        float low = new RawDeveloper.PreparedLook(l, f, null).grainAmount;
+        f.sensitivityIso = 3200;
+        assertTrue(new RawDeveloper.PreparedLook(l, f, null).grainAmount < low);
+        l.easyMode = false;
+        assertEquals(0f, RawDeveloper.sensorCleanup(l, f), 0f);
+    }
+
+    @Test public void burstKeepsFirstFrameAtMovingEdgesAndBlendsQuietAreas() {
+        short[] base = new short[64*48];
+        java.util.Arrays.fill(base, (short) 200);
+        short[] next = new short[base.length];
+        java.util.Arrays.fill(next, (short) 210);
+        int centre = 24*64+32;
+        next[centre-1] = next[centre+1] = 900;
+        NightStacker.RawAccumulator acc = new NightStacker.RawAccumulator(64,48,1023);
+        acc.addFrame(base);
+        acc.addFrame(next);
+        short[] result = acc.finishShorts();
+        assertEquals(200, result[centre]);
+        assertTrue(result[64*8+8] > 200);
+    }
+
     @Test public void localMotionVetoesStackUntilSettledAndStaleSamplesExpire() {
         SceneMotion motion = new SceneMotion();
         int[] sample = new int[64 * 48];

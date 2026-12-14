@@ -5,19 +5,33 @@ final class SceneMotion {
     static final int UNKNOWN = 0, STILL = 1, MOVING = 2;
     private final int[] previous = new int[64 * 48];
     private long last = -1;
-    private int state, steadyPairs;
+    private int state, steadyPairs, speed;
+    static final int SMALL = 1, ACTIVE = 2, FAST = 3;
+    synchronized int speed(long now) { return read(now) == MOVING ? speed : 0; }
+
+    static boolean canAdapt(String flash, boolean rear, boolean clear, long age) {
+        return age >= 0 && age <= 300 && ("Off".equals(flash)
+                || ("Auto".equals(flash) && rear && clear));
+    }
     synchronized void reset() { last = -1; state = UNKNOWN; steadyPairs = 0; }
     synchronized int read(long now) { return last >= 0 && now >= last && now - last <= 450 ? state : UNKNOWN; }
 
     synchronized void sample(int[] pixels, long now) {
         boolean paired = (last >= 0 && now >= last && now - last <= 450);
+        // Compensate uniform lighting changes before counting local differences.
+        int sum = 0;
+        for (int i = 0; i < previous.length; i += 5) {
+            int c = pixels[i];
+            sum += ((54 * ((c >> 16) & 255) + 183 * ((c >> 8) & 255) + 19 * (c & 255)) >> 8) - previous[i];
+        }
+        int offset = sum / ((previous.length + 4) / 5);
         int changed = 0, peak = 0;
         for (int y = 0; y < 48; y += 8) for (int x = 0; x < 64; x += 8) {
             int tile = 0;
             for (int j = y; j < y + 8; j++) for (int i = j * 64 + x; i < j * 64 + x + 8; i++) {
                 int c = pixels[i];
                 int luma = (54 * ((c >> 16) & 255) + 183 * ((c >> 8) & 255) + 19 * (c & 255)) >> 8;
-                if (Math.abs(luma - previous[i]) > 21) tile++;
+                if (Math.abs(luma - previous[i] - offset) > 16) tile++;
                 previous[i] = luma;
             }
             peak = Math.max(peak, tile);
@@ -25,16 +39,26 @@ final class SceneMotion {
         }
         last = now;
         if (!paired) { steadyPairs = 0; state = UNKNOWN; }
-        else if (peak >= 12 || changed >= 100) { steadyPairs = 0; state = MOVING; }
+        else if (peak >= 5 || changed >= 60) {
+            speed = changed >= 210 || peak >= 48 ? FAST : peak >= 12 || changed >= 100 ? ACTIVE : SMALL;
+            steadyPairs = 0;
+            state = MOVING;
+        }
+        else if (Math.abs(offset) > 18) { steadyPairs = 0; state = UNKNOWN; }
         else if (++steadyPairs >= 2) state = STILL;
     }
 
-    // Trade at most two stops of ISO for time, preserving the metered exposure product.
+    // Preserve metered brightness, with a hard ISO ceiling.
     static long[] action(long ns, int iso, long minNs, int maxIso) {
-        if (ns <= 10_000_000L || iso <= 0 || maxIso <= iso) return null;
+        return action(ns, iso, minNs, maxIso, ACTIVE);
+    }
+
+    static long[] action(long ns, int iso, long minNs, int maxIso, int speed) {
+        long goal = speed == FAST ? 4_000_000L : speed == ACTIVE ? 8_000_000L : 16_666_667L;
+        if (speed <= 0 || ns <= goal || iso <= 0 || maxIso <= iso) return null;
         int limit = Math.min(maxIso, 6400);
         if (limit <= iso) return null;
-        long target = Math.max(Math.max(minNs, 8_000_000L), Math.max(ns / 4, (long)Math.ceil(ns * (double)iso / limit)));
+        long target = Math.max(Math.max(minNs, goal), Math.max(ns / (speed == FAST ? 8 : 4), (long)Math.ceil(ns * (double)iso / limit)));
         if (target > ns * .85) return null;
         return new long[]{target, Math.round(ns * (double)iso / target)};
     }

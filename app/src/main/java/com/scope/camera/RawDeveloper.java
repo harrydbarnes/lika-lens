@@ -555,8 +555,9 @@ final class RawDeveloper {
             if (this.look.easyMode && frame != null && frame.sensitivityIso > 0) {
                 if (frame.sensitivityIso < 100) {
                     gAmt *= 0.75f;
-                } else if (frame.sensitivityIso > 800) {
-                    gAmt *= .65f - .25f * smoothstep(800f, 4800f, frame.sensitivityIso);
+                } else {
+                    gAmt *= 1f - .38f * smoothstep(320f, 1600f, frame.sensitivityIso)
+                            - .35f * smoothstep(1600f, 6400f, frame.sensitivityIso);
                 }
             }
             if (push1) gAmt = clamp(gAmt * 1.35f + 0.04f, 0f, 1f);
@@ -667,6 +668,7 @@ final class RawDeveloper {
         final boolean flipHorizontal;
         final int whiteBalanceKelvin;
         final boolean easyMode;
+        final float cleanup;
         final boolean opticalCorrection;
         final int outW;
         final int outH;
@@ -676,7 +678,7 @@ final class RawDeveloper {
         final int seed;
 
         LinearSceneCache(RawArchive.Frame frame, int maxDimension, String aspect,
-                         boolean flipHorizontal, int whiteBalanceKelvin, boolean easyMode,
+                         boolean flipHorizontal, int whiteBalanceKelvin, boolean easyMode, float cleanup,
                          boolean opticalCorrection, int outW, int outH,
                          float[] baseRgb, float autoSceneGain, int seed, PreviewReference.Match match) {
             this.match = match;
@@ -687,6 +689,7 @@ final class RawDeveloper {
             this.flipHorizontal = flipHorizontal;
             this.whiteBalanceKelvin = whiteBalanceKelvin;
             this.easyMode = easyMode;
+            this.cleanup = cleanup;
             this.opticalCorrection = opticalCorrection;
             this.outW = outW;
             this.outH = outH;
@@ -702,7 +705,7 @@ final class RawDeveloper {
             return this.maxDimension == targetMaxDim
                     && this.flipHorizontal == look.flipHorizontal
                     && this.whiteBalanceKelvin == look.whiteBalanceKelvin
-                    && this.easyMode == look.easyMode
+                    && this.easyMode == look.easyMode && cleanup == sensorCleanup(look, candidate)
                     && this.opticalCorrection == opt
                     && java.util.Objects.equals(this.aspect, candidateAspect)
                     && java.util.Objects.equals(this.frameKey, candidate.key);
@@ -772,7 +775,7 @@ final class RawDeveloper {
                                               boolean useQuad, boolean applyLsm,
                                               float gainR, float gainG, float gainB,
                                               boolean hasCct, float[] cct, float[] cameraToXyz,
-                                              float[] rgb, float[] lsm, float[] outLinear) {
+                                              float[] rgb, float[] lsm, float[] outLinear, float cleanup) {
         int sx, sy;
         switch (orientation) {
             case 90: sx = Math.min(width - 1, (int) dy); sy = Math.max(0, Math.min(height - 1, height - 1 - (int) dx)); break;
@@ -780,8 +783,8 @@ final class RawDeveloper {
             case 270: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dy)); sy = Math.min(height - 1, (int) dx); break;
             default: sx = Math.min(width - 1, (int) dx); sy = Math.min(height - 1, (int) dy); break;
         }
-        if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb);
-        else demosaicPixel(rawShorts, frame, white, sx, sy, rgb);
+        if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb, cleanup);
+        else demosaicPixel(rawShorts, frame, white, sx, sy, rgb, cleanup);
         float rawR = rgb[0], rawG = rgb[1], rawB = rgb[2];
         float r = rawR, g = rawG, b = rawB;
         if (applyLsm) {
@@ -911,6 +914,7 @@ final class RawDeveloper {
         final boolean hasCct = isValidColorMatrix(frame.colorCorrectionTransform);
         final float[] cct = frame.colorCorrectionTransform;
         final boolean flipH = look.flipHorizontal;
+        final float cleanup = sensorCleanup(look, frame);
         final boolean useQuad = step >= 2 && width >= 2 && height >= 2;
         final float[] baseRgb = new float[outW * outH * 3];
         final float gainR = gains[0] * autoSceneGain;
@@ -927,7 +931,7 @@ final class RawDeveloper {
                 float effectiveOx = flipH ? (outW - 1 - ox) : ox;
                 float dx = Math.min(crop[0] + cropWidth - .5f, crop[0] + (effectiveOx + .5f) * cropWidth / outW);
                 sampleSensorLinearRgb(rawShorts, frame, white, width, height, orientation, dx, dy,
-                        useQuad, applyLsm, gainR, gainG, gainB, hasCct, cct, cameraToXyz, rgb, lsm, linear);
+                        useQuad, applyLsm, gainR, gainG, gainB, hasCct, cct, cameraToXyz, rgb, lsm, linear, cleanup);
                 int idx = rowBase + ox * 3;
                 baseRgb[idx] = linear[0];
                 baseRgb[idx + 1] = linear[1];
@@ -937,7 +941,7 @@ final class RawDeveloper {
 
         int seed = frame.key == null ? width * 31 + height : frame.key.hashCode();
         return new LinearSceneCache(frame, maxDimension, aspect, flipH, look.whiteBalanceKelvin,
-                look.easyMode, applyLsm, outW, outH, baseRgb, autoSceneGain, seed, match);
+                look.easyMode, cleanup, applyLsm, outW, outH, baseRgb, autoSceneGain, seed, match);
     }
 
     static int[] developFromLinearPixels(LinearSceneCache scene, Look look) {
@@ -1056,13 +1060,14 @@ final class RawDeveloper {
         final float[] cct = frame.colorCorrectionTransform;
         final boolean flipH = look.flipHorizontal;
         final float vigAmount = look.vignette;
+        final float cleanup = sensorCleanup(look, frame);
         final boolean useQuad = step >= 2 && width >= 2 && height >= 2;
         final int lgW = look.easyMode && !frame.manualExposure ? Math.min(48, Math.max(4, outW)) : 0;
         final int lgH = look.easyMode && !frame.manualExposure ? Math.min(36, Math.max(4, outH)) : 0;
         final float[] localGainGrid = lgW > 0
                 ? buildLocalToneGainGrid(rawShorts, frame, white, gains, cameraToXyz, hasCct, cct,
                         autoSceneGain, crop, cropWidth, cropHeight, orientation, applyLsm, flipH,
-                        outW, outH, lgW, lgH, prep.brainId, useQuad, evScale)
+                        outW, outH, lgW, lgH, prep.brainId, useQuad, evScale, cleanup)
                 : null;
         final float gainR = gains[0] * autoSceneGain;
         final float gainG = (gains[1] + gains[2]) * 0.5f * autoSceneGain;
@@ -1082,7 +1087,7 @@ final class RawDeveloper {
                 float dx = Math.min(crop[0] + cropWidth - .5f,
                         crop[0] + (effectiveOx + .5f) * cropWidth / outW);
                 sampleSensorLinearRgb(rawShorts, frame, white, width, height, orientation, dx, dy,
-                        useQuad, applyLsm, gainR, gainG, gainB, hasCct, cct, cameraToXyz, rgb, lsm, linear);
+                        useQuad, applyLsm, gainR, gainG, gainB, hasCct, cct, cameraToXyz, rgb, lsm, linear, cleanup);
                 allPixels[rowOffset + ox] = gradeLinearPixel(
                         linear[0] * evScale, linear[1] * evScale, linear[2] * evScale,
                         localGainGrid, lgW, lgH, ox, oy, outW, outH, nySq, vigAmount, prep, seed);
@@ -1658,15 +1663,15 @@ final class RawDeveloper {
 
     /** Fast downscaled 2x2 Bayer quad sampler: reads each quad directly, averaging G1+G2 for zero aliasing. */
     private static void sampleQuad(short[] raw, RawArchive.Frame frame, float white,
-                                   int sx, int sy, float[] rgbOut) {
+                                   int sx, int sy, float[] rgbOut, float cleanup) {
         int qx = Math.min(frame.width - 2, sx & ~1);
         int qy = Math.min(frame.height - 2, sy & ~1);
         if (qx < 0) qx = 0;
         if (qy < 0) qy = 0;
-        float v00 = rawValue(raw, frame, white, qx, qy);
-        float v10 = rawValue(raw, frame, white, qx + 1, qy);
-        float v01 = rawValue(raw, frame, white, qx, qy + 1);
-        float v11 = rawValue(raw, frame, white, qx + 1, qy + 1);
+        float v00 = sensorSite(raw, frame, white, qx, qy, cleanup);
+        float v10 = sensorSite(raw, frame, white, qx + 1, qy, cleanup);
+        float v01 = sensorSite(raw, frame, white, qx, qy + 1, cleanup);
+        float v11 = sensorSite(raw, frame, white, qx + 1, qy + 1, cleanup);
         switch (frame.cfa) {
             case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG:
                 rgbOut[0] = v10; rgbOut[1] = 0.5f * (v00 + v11); rgbOut[2] = v01; break;
@@ -1679,9 +1684,32 @@ final class RawDeveloper {
         }
     }
 
+    private static float sensorSite(short[] raw, RawArchive.Frame frame, float white, int x, int y, float cleanup) {
+        float value = rawValue(raw, frame, white, x, y);
+        if (cleanup > 0f && value < .35f && x >= 2 && y >= 2 && x + 2 < frame.width && y + 2 < frame.height) {
+            value = cleanSite(value, rawValue(raw, frame, white, x - 2, y), rawValue(raw, frame, white, x + 2, y),
+                    rawValue(raw, frame, white, x, y - 2), rawValue(raw, frame, white, x, y + 2), cleanup);
+        }
+        return value;
+    }
+
+    static float sensorCleanup(Look look, RawArchive.Frame frame) {
+        if (!look.easyMode || look.chromaNr <= 0f) return 0f;
+        return smoothstep(320f, 2400f, frame.sensitivityIso) * Math.min(1f, look.chromaNr / .15f);
+    }
+
+    static float cleanSite(float centre, float left, float right, float up, float down, float strength) {
+        float limit = .009f + .025f * strength;
+        float spread = Math.max(Math.max(Math.abs(left - centre), Math.abs(right - centre)),
+                Math.max(Math.abs(up - centre), Math.abs(down - centre)));
+        float weight = .70f * strength * (1f - smoothstep(.25f * limit, limit, spread))
+                * (1f - smoothstep(.08f, .35f, centre));
+        return centre + weight * (.25f * (left + right + up + down) - centre);
+    }
+
     /** Single-pass 5x5 Hamilton-Adams edge-directed Bayer demosaicing with diagonal chroma weighting. */
     private static void demosaicPixel(short[] raw, RawArchive.Frame frame, float white,
-                                      int x, int y, float[] rgbOut) {
+                                      int x, int y, float[] rgbOut, float cleanup) {
         int w = frame.width, h = frame.height;
         int xm = x > 0 ? x - 1 : 0;
         int xp = x + 1 < w ? x + 1 : w - 1;
@@ -1691,7 +1719,7 @@ final class RawDeveloper {
         float c10 = rawValue(raw, frame, white, x, ym);
         float c20 = rawValue(raw, frame, white, xp, ym);
         float c01 = rawValue(raw, frame, white, xm, y);
-        float c11 = rawValue(raw, frame, white, x, y);
+        float c11 = sensorSite(raw, frame, white, x, y, cleanup);
         float c21 = rawValue(raw, frame, white, xp, y);
         float c02 = rawValue(raw, frame, white, xm, yp);
         float c12 = rawValue(raw, frame, white, x, yp);
@@ -1935,8 +1963,8 @@ final class RawDeveloper {
                     case 270: sx = Math.max(0, Math.min(width - 1, width - 1 - (int) dy)); sy = Math.min(height - 1, (int) dx); break;
                     default: sx = Math.min(width - 1, (int) dx); sy = Math.min(height - 1, (int) dy); break;
                 }
-                if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb);
-                else demosaicPixel(rawShorts, frame, white, sx, sy, rgb);
+                if (useQuad) sampleQuad(rawShorts, frame, white, sx, sy, rgb, 0f);
+                else demosaicPixel(rawShorts, frame, white, sx, sy, rgb, 0f);
                 float r = rgb[0], g = rgb[1], b = rgb[2];
                 if (applyLsm) {
                     sampleLsm(frame, sx, sy, lsm);
@@ -2008,14 +2036,14 @@ final class RawDeveloper {
             boolean applyLsm, boolean flipH, int outW, int outH, int lgW, int lgH, int brainId) {
         return buildLocalToneGainGrid(rawShorts, frame, white, gains, cameraToXyz, hasCct, cct,
                 exposureScale, crop, cropWidth, cropHeight, orientation, applyLsm, flipH,
-                outW, outH, lgW, lgH, brainId, false, 1f);
+                outW, outH, lgW, lgH, brainId, false, 1f, 0f);
     }
 
     private static float[] buildLocalToneGainGrid(
             short[] rawShorts, RawArchive.Frame frame, float white, float[] gains,
             float[] cameraToXyz, boolean hasCct, float[] cct, float exposureScale,
             float[] crop, float cropWidth, float cropHeight, int orientation,
-            boolean applyLsm, boolean flipH, int outW, int outH, int lgW, int lgH, int brainId, boolean useQuad, float evScale) {
+            boolean applyLsm, boolean flipH, int outW, int outH, int lgW, int lgH, int brainId, boolean useQuad, float evScale, float cleanup) {
         if (lgW <= 0 || lgH <= 0 || rawShorts == null || frame == null) return null;
         int width = frame.width, height = frame.height;
         float[] logY = new float[lgW * lgH];
@@ -2032,7 +2060,7 @@ final class RawDeveloper {
                 float effectiveOx = flipH ? (outW - 1 - ox) : ox;
                 float dx = Math.min(crop[0] + cropWidth - .5f, crop[0] + (effectiveOx + .5f) * cropWidth / outW);
                 sampleSensorLinearRgb(rawShorts, frame, white, width, height, orientation, dx, dy,
-                        useQuad, applyLsm, g0, gg, g3, hasCct, cct, cameraToXyz, rgb, lsm, linear);
+                        useQuad, applyLsm, g0, gg, g3, hasCct, cct, cameraToXyz, rgb, lsm, linear, cleanup);
                 float lr = linear[0] * evScale, lg = linear[1] * evScale, lb = linear[2] * evScale;
                 float luma = Math.max(0f, .2126f * Math.max(0f, lr) + .7152f * Math.max(0f, lg) + .0722f * Math.max(0f, lb));
                 logY[rowOff + gx] = (float) Math.log(luma + 0.005f);
