@@ -378,6 +378,26 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void kodaWarmLampsKeepPeachSkinAndRedDecorations() {
+        RawDeveloper.Look look = new RawDeveloper.Look();
+        look.brain = AppSettings.BRAIN_KODACHROME;
+        look.easyMode = true;
+        look.grain = 0;
+        RawArchive.Frame frame = new RawArchive.Frame();
+        for (float[] gains : new float[][]{{1.36f, 1f, 1f, 2.695f}, {1.44f, 1f, 1f, 2.76f}}) {
+            frame.wbGains = gains;
+            for (boolean display : new boolean[]{false, true}) {
+                RawDeveloper.PreparedLook p = new RawDeveloper.PreparedLook(look, frame, null, display);
+                int skin = RawDeveloper.renderPreparedLook(.53f, .24f, .10f, p, 0, 0, 1);
+                int r = (skin >> 16) & 255, g = (skin >> 8) & 255, b = skin & 255;
+                org.junit.Assert.assertTrue(r > g && g - b >= 25 && g - b <= 50);
+                int red = RawDeveloper.renderPreparedLook(.75f, .02f, .02f, p, 0, 0, 1);
+                org.junit.Assert.assertTrue(((red >> 16) & 255) - ((red >> 8) & 255) > 120);
+            }
+        }
+    }
+
+    @Test
     public void kodaRosyMidtonesStayPeachInPreviewAndRaw() {
         RawDeveloper.Look look = new RawDeveloper.Look();
         look.brain = AppSettings.BRAIN_KODACHROME;

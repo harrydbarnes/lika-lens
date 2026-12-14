@@ -2541,6 +2541,21 @@ final class RawDeveloper {
             bb += .005f * blush;
             lightness += .039f * blush;
         }
+        // Under warm lamps, compress excess amber in skin and cream highlights.
+        // Use the same illuminant estimate as the preview LUT. Keep manual WB intact.
+        if (brainId == BRAIN_ID_KODACHROME && prep.look.easyMode
+                && prep.look.whiteBalanceKelvin == 0 && prep.look.tint == 0
+                && prep.ambientWarmthFactor < .75f && bb > .018f && a > -.012f) {
+            float amber = (1f - smoothstep(.35f, .75f, prep.ambientWarmthFactor))
+                    * smoothstep(-.012f, .012f, a) * smoothstep(.018f, .06f, bb)
+                    * smoothstep(.40f, .65f, lightness) * (1f - smoothstep(.92f, .99f, lightness))
+                    * (1f - smoothstep(.14f, .20f, rawChroma));
+            float cream = 1f - smoothstep(.045f, .085f, rawChroma);
+            float protect = prep.applySkinProtection ? skinFactor : 0f;
+            amber *= Math.max(cream, protect);
+            bb *= 1f - .28f * amber;
+            a *= 1f - .12f * amber;
+        }
         lightness = clamp(lightness, 0f, 1f);
 
         float lp = lightness + .39633778f*a + .21580376f*bb;
