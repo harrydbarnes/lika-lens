@@ -113,9 +113,15 @@ final class PreviewReference {
         float localGain(float y, float local, float weight) {
             // Compare against the existing local lift to avoid applying the exposure twice.
             float requested = shadeGain + Math.max(0f, warmGain - shadeGain) * weight;
-            if (requested > local && local >= 1f) {
+            // Never let a bright neighbour darken a shaded pixel. Blend through unity
+            // continuously, including where a grid cell switches to compression.
+            if (local < 1f) {
+                float knee = .28f * (1f - local);
+                local += (1f - local) * knee / (knee + y);
+            }
+            if (requested > 1f && requested > local) {
                 float lift = (requested - 1f) * ramp(.004f, .025f, y) / (1f + 16f * y * y);
-                local = Math.max(local, 1f + lift);
+                local += Math.max(0f, lift - Math.max(0f, local - 1f));
             }
             // A bright pixel inside a dark grid cell should not inherit the shadow boost.
             if (local > 1f && y > .20f) {

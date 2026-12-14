@@ -389,7 +389,7 @@ final class RawDeveloper {
                             ? this.safeContrast
                             : clamp(this.safeContrast * 0.94f, 0.86f, 1.25f);
                 } else if (this.brainId == BRAIN_ID_KODACHROME) {
-                    this.toeContrast = clamp(this.safeContrast * 0.84f, 0.95f, 1.20f);
+                    this.toeContrast = clamp(this.safeContrast * 0.78f, 0.95f, 1.12f);
                 } else if (this.brainId == BRAIN_ID_BLEACH) {
                     this.toeContrast = clamp(this.safeContrast * 0.96f, 1.05f, 1.45f);
                 } else if (this.brainId == BRAIN_ID_FUJI_ETERNA) {
@@ -611,7 +611,12 @@ final class RawDeveloper {
             // C1-continuous H&D filmic transition across the midtone pivot (no derivative kink at safePivot).
             float rel = oldY / safePivot;
             float blend = smoothstep(0.45f, 1.85f, rel);
-            float gamma = toeContrast + (safeContrast - toeContrast) * blend;
+            // Ease the upper slope before the shoulder so pink clouds retain colour separation.
+            float upper = safeContrast;
+            if (brainId == BRAIN_ID_KODACHROME && look.easyMode && upper > 1f) {
+                upper -= (upper - 1f) * .48f * smoothstep(1f, 2.5f, rel);
+            }
+            float gamma = toeContrast + (upper - toeContrast) * blend;
             return safePivot * (float) Math.pow(rel, gamma);
         }
 
@@ -2070,6 +2075,16 @@ final class RawDeveloper {
         int brightCells = 0;
         for (float y : logY) if (y > -.60f) brightCells++;
         float backlight = smoothstep(.08f, .32f, brightCells / (float) logY.length);
+        // A coloured sky may be well below white. Require both broad light and deep shade.
+        if (brainId == BRAIN_ID_KODACHROME) {
+            int sky = 0, dark = 0;
+            for (float y : logY) {
+                if (y > -1.40f) sky++;
+                if (y < -3f) dark++;
+            }
+            backlight = Math.max(backlight, smoothstep(.12f, .30f, sky / (float) logY.length)
+                    * smoothstep(.08f, .25f, dark / (float) logY.length));
+        }
         // Keep Koda's dense low-key look, but allow full recovery beneath a broad bright sky.
         float brainRecoveryScale = brainId == BRAIN_ID_BLEACH ? 0.45f
                 : brainId == BRAIN_ID_KODACHROME ? 0.70f + 0.30f * backlight : 1.0f;
@@ -2086,7 +2101,7 @@ final class RawDeveloper {
             } else {
                 float shadowNeed = smoothstep(0.22f, 0.015f, avgY);
                 float signalConfidence = smoothstep(.002f, .008f, avgY * invExp);
-                gainGrid[i] = 1.0f + (.85f + .38f * backlight * signalConfidence) * brainRecoveryScale * shadowNeed * signalConfidence
+                gainGrid[i] = 1.0f + (.85f + (brainId == BRAIN_ID_KODACHROME ? 1.12f : .38f) * backlight * signalConfidence) * brainRecoveryScale * shadowNeed * signalConfidence
                         * shadowConf * exposureIntent;
             }
         }
@@ -2213,6 +2228,9 @@ final class RawDeveloper {
             if (peak > .86f) {
                 float low = Math.min(r, Math.min(g, b)) * ratio;
                 float purity = smoothstep(.62f, .95f, 1f - low / peak);
+                if (brainId == BRAIN_ID_KODACHROME && prep.look.easyMode) {
+                    purity = Math.max(purity, .88f * smoothstep(.24f, .68f, 1f - low / peak));
+                }
                 float excess = peak - .86f;
                 float rolled = .86f + .26f * excess / (.26f + excess);
                 ratio *= 1f - purity * (1f - rolled / peak);
@@ -2345,6 +2363,15 @@ final class RawDeveloper {
                 hueRot = (-0.048f * wRed - 0.092f * wYellow - 0.035f * wGreen + 0.105f * wSky) * chromaGate;
                 hueSat = 1f + (0.08f * wRed + 0.04f * wYellow - 0.14f * wGreen + 0.05f * wSky) * chromaGate;
                 dyeDensity = 0.27f * wRed + 0.03f * wYellow + 0.15f * wGreen + 0.30f * wSky;
+                if (prep.look.easyMode && prep.applySkinProtection) {
+                    // Keep orange midtones luminous. Fade before saturated decorations and bulbs.
+                    float portrait = skinFactor * smoothstep(.018f, .055f, rawChroma)
+                            * (1f - smoothstep(.13f, .21f, rawChroma))
+                            * smoothstep(.12f, .30f, lightness) * (1f - smoothstep(.46f, .76f, lightness));
+                    dyeDensity *= 1f - .85f * portrait;
+                    lightness += .045f * portrait;
+                    bb *= 1f - .19f * portrait;
+                }
             } else if (brainId == BRAIN_ID_FUJI_ETERNA) {
                 // Fuji Eterna 500T (4th cyan layer): restrained porcelain reds/skin, emerald/celadon foliage, airy cerulean skies
                 float wRedSkin = hueLobe(cosH, sinH, 0.766f, 0.643f, 0.62f);   // ~+40° red-to-skin

@@ -164,3 +164,7 @@ Use the same pre-look TextureView sample for centre-weighted midtones, unweighte
 - Capture a shaded subject by a bright window in each look. Compare matching crops with a colour-managed screenshot, allowing for movement. Check forehead highlights, dark clothing and neutral whites.
 - Repeat with tungsten, a dim room, isolated LEDs and deliberate negative EV. Check for noisy black lift, halos and colour shifts. Confirm manual exposure bypasses reference fitting and manual WB/tint bypass the colour adjustment.
 - Compare capture, cached editor and full-size copy. Reopen v6 and v7 originals. Test both stacked and single RAW, flash, rotated crops, P3 and HDR. Validate on device before claiming preview agreement.
+
+### Koda sunset and indoor portrait
+
+Check a pink sky over a dark garden. Compare the red channel and cloud texture, roof detail and grass above black. Check a shaded portrait with a ceiling bulb and fairy lights. Look for continuous gradients around the bulb as the framing moves, peach skin, separated red decorations and a clean black point. Repeat with skin protection disabled, high ISO and an isolated stage light. Check all looks for abrupt changes where interpolated gain crosses unity. Use paired images from the same build and retain the Lika RAW archive for replay. A separate camera's DNG cannot reproduce the Lika exposure.
