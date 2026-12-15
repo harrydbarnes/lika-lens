@@ -416,6 +416,27 @@ public class RawDeveloperTest {
     }
 
     @Test
+    public void darkInteriorFollowsPreviewWithoutLiftingLampsOrBlack() {
+        PreviewReference target = new PreviewReference(.089f, .01f, .60f, 0, 0);
+        PreviewReference raw = new PreviewReference(.00394f, .00067f, .05f, 0, 0);
+        PreviewReference.Match match = new PreviewReference.Match();
+        match.fit(target, raw, 1.08f, .81f);
+        assertEquals(1f, match.localGain(0f, 1f, 0f), 0f);
+        assertEquals(1f, match.localGain(1f, 1f, 0f), 0f);
+        org.junit.Assert.assertTrue(match.localGain(.01f, 1f, 0f) > 8f);
+        float previous = 0f;
+        for (int i = 0; i <= 1000; i++) {
+            float y = i / 1000f;
+            float out = y * match.localGain(y, 1f, 0f);
+            org.junit.Assert.assertTrue(out >= previous && out <= 1f);
+            previous = out;
+        }
+        PreviewReference.Match dark = new PreviewReference.Match();
+        dark.fit(raw, raw, 1f, 1f);
+        assertEquals(1f, dark.localGain(.01f, 1f, 0f), 0f);
+    }
+
+    @org.junit.Test
     public void lightSurroundIsContinuousAcrossLocalGainBoundary() {
         PreviewReference.Match match = new PreviewReference.Match();
         match.shadeGain = 1.55f;

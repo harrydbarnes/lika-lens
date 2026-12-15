@@ -181,3 +181,7 @@ Check Koda Easy Mode under warm lamps with automatic white balance. Compare skin
 ### Dim front camera regression
 
 Compare Easy Mode JPEG + DNG with flash off and with screen flash under a warm lamp. Check still faces, small movements and a quick turn. With preview post-RAW boost above 100%, automatic selfies should retain camera AE. Otherwise check motion overrides stay within ISO 1600 (active) or 2400 (fast). Compare shadow colour speckles, hair detail and motion blur. Confirm screen brightness restores after capture and interruption. Repeat with manual settings and colour NR disabled.
+
+### Dim foreground with bright fixtures
+
+In Easy Mode, compare a shaded subject against the finder with a lamp and window in frame. Check the face and wall separately from the bulb. Verify a dark preview stays dark, black remains black, lamps retain their colour and the direct and cached RAW paths agree. Repeat with negative EV, manual exposure and a high ISO to check noise. The extra luminance lift requires a captured preview and a substantial mismatch after scene gain.

@@ -93,9 +93,17 @@ final class PreviewReference {
     }
 
     static final class Match {
+        private float fill;
         float shadeGain = 1f, warmGain = 1f, blue, shoulder;
 
         void fit(PreviewReference target, PreviewReference raw, float gain, float confidence) {
+            // A few lamps can dominate exposure while the whole foreground
+            // falls below the normal shadow meter. Require a usable RAW signal
+            // and a substantially brighter preview before opening the toe.
+            float ratio = target.mid / Math.max(.0025f, raw.mid * gain);
+            fill = confidence * ramp(.001f, .0035f, raw.mid)
+                    * ramp(.025f, .075f, target.mid) * ramp(2f, 5f, ratio)
+                    * Math.min(18f, Math.max(0f, ratio - 1f));
             shadeGain += confidence * lift(target.shade, raw.shade, gain, .55f);
             warmGain += confidence * lift(target.warmY, raw.warmY, gain, 1f);
             if (target.warmY > 0 && raw.warmY > 0) {
@@ -127,6 +135,13 @@ final class PreviewReference {
             if (local > 1f && y > .20f) {
                 float excess = (y - .20f) * 3f;
                 local = 1f + (local - 1f) / (1f + excess * excess);
+            }
+            if (fill > 0f && y < 1f) {
+                // Bound added luminance and taper it to zero at white.
+                float headroom = 1f - y;
+                float extra = fill * ramp(.0004f, .0025f, y) * headroom * headroom
+                        / (1f + fill * y / .28f);
+                local = Math.max(local, 1f + extra);
             }
             return local * (1f - .14f * shoulder * ramp(.38f, 1f, y));
         }
