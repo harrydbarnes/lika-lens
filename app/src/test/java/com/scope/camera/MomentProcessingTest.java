@@ -14,16 +14,50 @@ public class MomentProcessingTest {
         assertEquals(SceneMotion.SMALL, m.speed(110));
         java.util.Arrays.fill(sample, 0, 320, 0xff777777);
         m.sample(sample, 200);
-        assertEquals(SceneMotion.FAST, m.speed(215));
-        assertEquals(0, m.speed(700));
+        assertEquals(SceneMotion.ACTIVE, m.speed(215));
+        java.util.Arrays.fill(sample, 0, 320, 0);
+        m.sample(sample, 300);
+        assertEquals(SceneMotion.FAST, m.speed(315));
+        assertEquals(0, m.speed(800));
         assertEquals(16_666_667L, SceneMotion.action(32_000_000L, 400, 1000, 6400, SceneMotion.SMALL)[0]);
         assertArrayEquals(new long[]{4_000_000L, 3200}, SceneMotion.action(32_000_000L, 400, 1000, 6400, SceneMotion.FAST));
-        assertEquals(16_000_000L, SceneMotion.action(32_000_000L, 3200, 1000, 6400, SceneMotion.FAST)[0]);
+        assertEquals(25_600_000L, SceneMotion.action(32_000_000L, 3200, 1000, 6400, SceneMotion.FAST)[0]);
         assertTrue(SceneMotion.canAdapt("Auto", true, true, 100));
         assertFalse(SceneMotion.canAdapt("Auto", true, false, 100));
         assertFalse(SceneMotion.canAdapt("Auto", true, true, 301));
         assertFalse(SceneMotion.canAdapt("Auto", false, true, 100));
         assertFalse(SceneMotion.canAdapt("Torch", true, true, 100));
+    }
+
+    @Test public void scatteredNoiseAndLightingChangesDoNotForceShortShutters() {
+        SceneMotion m = new SceneMotion();
+        int[] pixels = new int[64 * 48];
+        m.sample(pixels, 0);
+        for (int i = 0; i < pixels.length; i += 9) pixels[i] = 0xff181818;
+        m.sample(pixels, 100);
+        assertEquals(SceneMotion.MOVING, m.read(100));
+        assertEquals(0, m.speed(100));
+        java.util.Arrays.fill(pixels, 0xff808080);
+        m.sample(pixels, 200);
+        assertEquals(SceneMotion.UNKNOWN, m.read(200));
+        assertEquals(0, m.speed(200));
+    }
+
+    @Test public void indoorMotionPreservesExposureAndRespectsHardware() {
+        long ns = 32_940_000L;
+        long[] first = SceneMotion.action(ns, 376, 1000, 6400, SceneMotion.ACTIVE);
+        assertEquals(8_235_000L, first[0]);
+        assertEquals(1504, first[1]);
+        for (int speed = 1; speed <= 3; speed++) {
+            for (int iso : new int[]{100, 376, 800, 1600, 3200, 6400}) {
+                long[] plan = SceneMotion.action(ns, iso, 1000, 6400, speed);
+                if (plan == null) continue;
+                assertTrue(plan[0] < ns && plan[0] >= 1000);
+                assertTrue(plan[1] <= (speed == 3 ? 4000 : speed == 2 ? 2000 : 1200));
+                assertEquals((double) ns * iso, (double) plan[0] * plan[1], plan[0]);
+            }
+        }
+        assertNull(SceneMotion.action(ns, 800, 1000, 900, SceneMotion.ACTIVE));
     }
 
     @Test public void dimSelfiesKeepLightAndLimitMotionIso() {
@@ -86,11 +120,12 @@ public class MomentProcessingTest {
         assertEquals(SceneMotion.MOVING, motion.read(460));
         motion.sample(sample, 600);
         assertEquals(SceneMotion.MOVING, motion.read(615));
+        assertEquals(0, motion.speed(615));
         assertEquals(SceneMotion.UNKNOWN, motion.read(1100));
         assertNull(SceneMotion.action(30_000_000L, 6400, 1000, 6400));
         long[] action = SceneMotion.action(32_000_000L, 800, 1000, 6400);
-        assertEquals(8_000_000L, action[0]);
-        assertEquals(3200L, action[1]);
+        assertEquals(12_800_000L, action[0]);
+        assertEquals(2000L, action[1]);
     }
 
     @Test public void keepsSubByteStepsAndSceneHeadroom() {
