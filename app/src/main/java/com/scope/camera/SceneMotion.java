@@ -55,10 +55,15 @@ final class SceneMotion {
             state = MOVING;
             // Scattered low-contrast changes are enough to reject stacking, but
             // only a concentrated change justifies trading sensor light for speed.
-            if (strongPeak >= 12 || (peak >= 24 && strongPeak >= 6)) {
+            int average = changed / 48;
+            int strongAverage = strongCount / 48;
+            boolean concentrated = peak >= 16 && peak >= average * 2 + 4;
+            boolean distinct = strongPeak >= 5 && strongPeak >= strongAverage * 2 + 4 + average / 3;
+            if (strongPeak >= 40 || (distinct && strongPeak >= 12)
+                    || (concentrated && peak >= 24 && strongPeak >= 6)) {
                 fastCandidate = strongPeak >= 48 || (strongCount >= 210 && strongPeak >= 24);
                 speed = fastCandidate && repeated ? FAST : ACTIVE;
-            } else if (strongPeak >= 5 || peak >= 16) {
+            } else if (distinct || concentrated) {
                 speed = SMALL;
             }
         } else if (++steadyPairs >= 2) state = STILL;

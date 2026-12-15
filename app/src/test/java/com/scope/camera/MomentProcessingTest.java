@@ -41,6 +41,13 @@ public class MomentProcessingTest {
         m.sample(pixels, 200);
         assertEquals(SceneMotion.UNKNOWN, m.read(200));
         assertEquals(0, m.speed(200));
+        m.reset();
+        java.util.Random random = new java.util.Random(12);
+        for (int i = 0; i < 20; i++) {
+            for (int j = 0; j < pixels.length; j++) pixels[j] = (100 + random.nextInt(41)) * 0x010101;
+            m.sample(pixels, i * 100L);
+            assertEquals(0, m.speed(i * 100L));
+        }
     }
 
     @Test public void indoorMotionPreservesExposureAndRespectsHardware() {
