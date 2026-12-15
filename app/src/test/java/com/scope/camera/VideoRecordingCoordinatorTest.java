@@ -13,6 +13,18 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertArrayEquals;
 
 public class VideoRecordingCoordinatorTest {
+    @org.junit.Test public void pausedSwitchRetainsTakeAndPause() {
+        VideoStateMachine take = new VideoStateMachine();
+        org.junit.Assert.assertTrue(take.beginStandardTrigger() && take.beginPreparing() && take.markRecording());
+        long id = take.takeId();
+        org.junit.Assert.assertTrue(take.togglePause() && take.beginCameraSwitch());
+        org.junit.Assert.assertTrue(take.isPaused());
+        assertFalse(take.beginCameraSwitch());
+        org.junit.Assert.assertTrue(take.markRecording() && take.isPaused() && take.owns(id));
+        take.reset();
+        assertFalse(take.owns(id));
+    }
+
     @org.junit.Test public void rateTracksResolutionAndCadence() {
         assertEquals(24_000_000, VideoRecordingCoordinator.recordingBitrate("High", 1080, 25, false));
         assertEquals(36_000_000, VideoRecordingCoordinator.recordingBitrate("High", 1080, 60, false));
@@ -27,10 +39,10 @@ public class VideoRecordingCoordinatorTest {
         assertEquals(9000L, clock.next(9000, 100));
         assertEquals(9033L, clock.next(9033, 134));
         clock.changeSource();
-        assertEquals(9333L, clock.next(7, 434));
-        assertEquals(9366L, clock.next(40, 468));
+        assertEquals(9334L, clock.next(7, 434));
+        assertEquals(9367L, clock.next(40, 468));
         clock.changeSource();
-        assertEquals(9566L, clock.next(1000000, 668));
+        assertEquals(9568L, clock.next(1000000, 668));
     }
 
 

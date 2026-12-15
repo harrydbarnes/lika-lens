@@ -33,21 +33,24 @@ public final class VideoRecordingCoordinator {
 
     private VideoRecordingCoordinator() {}
 
-    /** Pixel rotation required before encoding under the take's single playback matrix. */
     // Sensor timestamps can use different epochs on opposite sides of the phone.
     // Preserve frame cadence within each stream and elapsed speech time at handoff.
     static final class TakeClock {
-        private long last, arrival, offset;
+        private long last, origin, offset;
+        private boolean started;
         private boolean switched;
 
         void changeSource() { switched = true; }
 
         long next(long sensorNs, long nowNs) {
-            if (arrival != 0 && (switched || sensorNs + offset <= last)) {
-                offset = last + Math.max(1L, nowNs - arrival) - sensorNs;
+            if (!started) {
+                origin = sensorNs - nowNs;
+                started = true;
+            } else if (switched || sensorNs + offset <= last) {
+                // Anchor every switch to the first frame so scheduling jitter cannot accumulate.
+                offset = Math.max(last + 1L, origin + nowNs) - sensorNs;
             }
             switched = false;
-            arrival = nowNs;
             last = sensorNs + offset;
             return last;
         }

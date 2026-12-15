@@ -3428,10 +3428,24 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (isContinuation) {
                 if (mediaRecorder == null || recordingInputSurface == null || !recordingInputSurface.isValid())
                     throw new IllegalStateException("Recording surface lost");
+                // Tap regions and lock coordinates refer to the previous sensor array.
+                currentAfRegions = null;
+                currentAeRegions = null;
+                focusMode = FocusMode.CONTINUOUS;
+                aeLocked = false;
+                Range<Integer> range = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+                android.util.Rational step = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+                currentAeIndex = range != null && step != null && step.floatValue() > 0
+                        ? range.clamp(Math.round(currentEvOffset / step.floatValue())) : 0;
                 int rotation = VideoRecordingCoordinator.rotationCorrection(jpegOrientation(), lockedVideoOrientation);
                 if (videoRotationSurface != null) videoRotationSurface.switchSource(rotation);
                 else if (rotation != 0) throw new IllegalStateException("HDR rotation changed");
             } else {
+                if (videoSize.getHeight() < 2160 && AppSettings.get(this, AppSettings.VIDEO_RESOLUTION,
+                        AppSettings.VIDEO_RESOLUTIONS[0]).startsWith("4K")) {
+                    int height = videoSize.getHeight();
+                    runOnUiThread(() -> showMessage("4K unavailable · recording at " + height + "p"));
+                }
                 String audioPref = AppSettings.get(this, AppSettings.VIDEO_AUDIO, "Camcorder · Stereo");
                 VideoRecordingCoordinator.AudioConfig audioCfg = VideoRecordingCoordinator.resolveAudioConfig(
                         audioPref, withAudio, unprocessedAudioSupported, audioZoomSupported);
@@ -3453,34 +3467,29 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
 
                 String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
-                {
-                    activeTakeFps = fpsDecision.effectiveFps;
-                    if (!fpsDecision.exactMatch) {
-                        final int chosenFps = activeTakeFps;
-                        runOnUiThread(() -> showMessage(requestedFps + " fps unsupported on this lens · recording at " + chosenFps + " fps"));
-                    }
+                activeTakeFps = fpsDecision.effectiveFps;
+                if (!fpsDecision.exactMatch) {
+                    final int chosenFps = activeTakeFps;
+                    runOnUiThread(() -> showMessage(requestedFps + " fps unsupported on this lens · recording at " + chosenFps + " fps"));
                 }
 
                 boolean hdrRequested = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
                 int hevcMain10Level = hdrRequested ? VideoRecordingCoordinator.findSupportedHevcMain10Level() : -1;
                 boolean wantHevc;
-                {
-                    wantHdr10 = hdrRequested
-                            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                            && isHlg10Supported(characteristics)
-                            && hevcMain10Level > 0;
-                    if (hdrRequested && !wantHdr10) {
-                        runOnUiThread(() -> showMessage("10-bit HLG HDR unsupported on this lens · recording SDR"));
-                    }
-                    wantHevc = codecPref.contains("HEVC") || wantHdr10;
+                wantHdr10 = hdrRequested
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        && isHlg10Supported(characteristics)
+                        && hevcMain10Level > 0;
+                if (hdrRequested && !wantHdr10) {
+                    runOnUiThread(() -> showMessage("10-bit HLG HDR unsupported on this lens · recording SDR"));
                 }
+                wantHevc = codecPref.contains("HEVC") || wantHdr10;
 
                 boolean usingHevc = false;
                 try {
                     mediaRecorder.setVideoEncoder(wantHevc ? MediaRecorder.VideoEncoder.HEVC : MediaRecorder.VideoEncoder.H264);
                     usingHevc = wantHevc;
                 } catch (RuntimeException fallbackH264) {
-
                     mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
                     wantHdr10 = false;
                 }
@@ -3490,20 +3499,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                                 android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
                                 hevcMain10Level);
                     } catch (RuntimeException hdrFallback) {
-
                         wantHdr10 = false;
                     }
                 } else if (!usingHevc) {
                     wantHdr10 = false;
                 }
-                {
-                    activeTakeUsingHevc = usingHevc;
-                    activeTakeUsingHdr10 = wantHdr10;
-                    activeTakeFilmLook = isVideoFilmLookEnabledForCapture(wantHdr10);
-                    activeTakeVideoLut = activeTakeFilmLook
-                            ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
-                            : null;
-                }
+                activeTakeUsingHevc = usingHevc;
+                activeTakeUsingHdr10 = wantHdr10;
+                activeTakeFilmLook = isVideoFilmLookEnabledForCapture(wantHdr10);
+                activeTakeVideoLut = activeTakeFilmLook
+                        ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
+                        : null;
 
                 if (audioCfg.enabled) {
                     mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
@@ -5266,8 +5272,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             cameraDevice = camera;
             cameraLifecycleState = CameraLifecycleState.OPENED;
             if (videoState.isSwitchingCamera()) {
-                boolean hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                prepareVideoRecording(hasMic);
+                prepareVideoRecording(false); // The existing recorder owns the microphone.
             } else if (videoState.isPermissionReady()) {
                 beginVideoRecording(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
             } else createPreviewSession();
