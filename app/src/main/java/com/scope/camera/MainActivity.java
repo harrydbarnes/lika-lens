@@ -816,7 +816,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             boolean switching = videoState.isSwitchingCamera();
             boolean paused = videoState.isPaused();
             if ((!recording && !switching) || outputModeText == null) return;
-            long activeMs = (recording && !paused && !switching)
+            long activeMs = ((recording || switching) && !paused)
                     ? Math.max(0L, SystemClock.elapsedRealtime() - videoStartedAt) : 0L;
             long seconds = (accumulatedVideoDurationMs + activeMs) / 1000L;
             String time = String.format(Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L);
@@ -3283,14 +3283,19 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         });
     }
 
+    private final RequestEpoch videoHandoff = new RequestEpoch();
+
     private void beginAsyncVideoCameraSwitch() {
         if (!videoState.isRecordingOrPaused()) return;
-        boolean wasPaused = videoState.isPaused();
         if (!videoState.beginCameraSwitch()) return;
-        if (!wasPaused) {
-            accumulatedVideoDurationMs += Math.max(0L, SystemClock.elapsedRealtime() - videoStartedAt);
-        }
         final long switchTakeId = videoState.takeId();
+        final long handoff = videoHandoff.next();
+        cameraUiHandler.postDelayed(() -> {
+            if (videoHandoff.owns(handoff) && videoState.owns(switchTakeId)
+                    && videoState.isSwitchingCamera() && activityResumed && !isFinishing() && !isDestroyed()) {
+                failVideoStart("Camera switch timed out");
+            }
+        }, 5000L);
         cameraEpoch.invalidate();
         sessionEpoch.invalidate();
         cameraUiHandler.removeCallbacks(cameraReopenRetryRunnable);
@@ -3315,26 +3320,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
         Runnable teardownAndClose = () -> {
             synchronized (videoPipelineLock) {
-                if (videoState.owns(switchTakeId) && videoState.isSwitchingCamera() && mediaRecorder != null) {
-                    File finishedSegment = videoTempFile;
-                    videoTempFile = null;
-                    closeSessionOnly();
-                    if (videoRotationSurface != null) videoRotationSurface.stopRendering();
-                    try {
-                        mediaRecorder.stop();
-                        if (finishedSegment != null && finishedSegment.isFile() && finishedSegment.length() > 1024) {
-                            synchronized (videoSegments) {
-                                videoSegments.add(finishedSegment);
-                            }
-                        } else if (finishedSegment != null) {
-                            finishedSegment.delete();
-                        }
-                    } catch (RuntimeException e) {
-                        if (finishedSegment != null) finishedSegment.delete();
-                    }
-                    releaseMediaRecorder();
-                    releaseRecordingPreviewSurface();
-                } else {
+                // Keep the encoder, audio source and MP4 open across the camera gap.
+                if (videoState.owns(switchTakeId) && videoState.isSwitchingCamera()) {
                     closeSessionOnly();
                     releaseRecordingPreviewSurface();
                 }
@@ -3433,155 +3420,151 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             }
             if (videoSize == null) throw new IllegalStateException("No video size is supported");
 
-            String audioPref = AppSettings.get(this, AppSettings.VIDEO_AUDIO, "Camcorder · Stereo");
-            VideoRecordingCoordinator.AudioConfig audioCfg = VideoRecordingCoordinator.resolveAudioConfig(
-                    audioPref, withAudio, unprocessedAudioSupported, audioZoomSupported);
-            if (audioCfg.unprocessedFallback && !isContinuation) {
-                runOnUiThread(() -> showMessage("Unprocessed mic unsupported · using stereo camcorder audio"));
-            }
-
-            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
-            videoTempFile = File.createTempFile("LIKA_VIDEO_SEG_" + stamp + "_", ".mp4", VideoSaveJob.recoveryDirectory(getFilesDir()));
-            mediaRecorder = new MediaRecorder();
-            if (audioCfg.enabled) {
-                try {
-                    mediaRecorder.setAudioSource(audioCfg.audioSource);
-                } catch (RuntimeException fallbackMic) {
-                    mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-                }
-            }
-            mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
-            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-
-            String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
             String fpsChoice = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
             int requestedFps = VideoRecordingCoordinator.computeTargetFps(fpsChoice);
             final VideoRecordingCoordinator.FpsRangeDecision fpsDecision = resolveVideoFpsForCamera(
                     characteristics, isContinuation ? activeTakeFps : requestedFps, videoSize);
-            if (!isContinuation) {
-                activeTakeFps = fpsDecision.effectiveFps;
-                if (!fpsDecision.exactMatch) {
-                    final int chosenFps = activeTakeFps;
-                    runOnUiThread(() -> showMessage(requestedFps + " fps unsupported on this lens · recording at " + chosenFps + " fps"));
-                }
-            }
-
-            boolean hdrRequested = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
-            int hevcMain10Level = (hdrRequested || (isContinuation && activeTakeUsingHdr10))
-                    ? VideoRecordingCoordinator.findSupportedHevcMain10Level() : -1;
-            boolean wantHdr10;
-            boolean wantHevc;
+            boolean wantHdr10 = activeTakeUsingHdr10;
             if (isContinuation) {
-                wantHdr10 = activeTakeUsingHdr10 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                        && isHlg10Supported(characteristics) && hevcMain10Level > 0;
-                wantHevc = activeTakeUsingHevc || wantHdr10;
+                if (mediaRecorder == null || recordingInputSurface == null || !recordingInputSurface.isValid())
+                    throw new IllegalStateException("Recording surface lost");
+                int rotation = VideoRecordingCoordinator.rotationCorrection(jpegOrientation(), lockedVideoOrientation);
+                if (videoRotationSurface != null) videoRotationSurface.switchSource(rotation);
+                else if (rotation != 0) throw new IllegalStateException("HDR rotation changed");
             } else {
-                wantHdr10 = hdrRequested
-                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                        && isHlg10Supported(characteristics)
-                        && hevcMain10Level > 0;
-                if (hdrRequested && !wantHdr10) {
-                    runOnUiThread(() -> showMessage("10-bit HLG HDR unsupported on this lens · recording SDR"));
+                String audioPref = AppSettings.get(this, AppSettings.VIDEO_AUDIO, "Camcorder · Stereo");
+                VideoRecordingCoordinator.AudioConfig audioCfg = VideoRecordingCoordinator.resolveAudioConfig(
+                        audioPref, withAudio, unprocessedAudioSupported, audioZoomSupported);
+                if (audioCfg.unprocessedFallback) {
+                    runOnUiThread(() -> showMessage("Unprocessed mic unsupported · using stereo camcorder audio"));
                 }
-                wantHevc = codecPref.contains("HEVC") || wantHdr10;
-            }
 
-            boolean usingHevc = false;
-            try {
-                mediaRecorder.setVideoEncoder(wantHevc ? MediaRecorder.VideoEncoder.HEVC : MediaRecorder.VideoEncoder.H264);
-                usingHevc = wantHevc;
-            } catch (RuntimeException fallbackH264) {
-                if (isContinuation && activeTakeUsingHevc) {
-                    throw new IllegalStateException("Target lens cannot continue HEVC segment", fallbackH264);
-                }
-                mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-                wantHdr10 = false;
-            }
-            if (wantHdr10 && usingHevc && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hevcMain10Level > 0) {
-                try {
-                    mediaRecorder.setVideoEncodingProfileLevel(
-                            android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
-                            hevcMain10Level);
-                } catch (RuntimeException hdrFallback) {
-                    if (isContinuation && activeTakeUsingHdr10) {
-                        throw hdrFallback;
+                String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+                videoTempFile = File.createTempFile("LIKA_VIDEO_SEG_" + stamp + "_", ".mp4", VideoSaveJob.recoveryDirectory(getFilesDir()));
+                mediaRecorder = new MediaRecorder();
+                if (audioCfg.enabled) {
+                    try {
+                        mediaRecorder.setAudioSource(audioCfg.audioSource);
+                    } catch (RuntimeException fallbackMic) {
+                        mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
                     }
+                }
+                mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+                mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+
+                String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
+                {
+                    activeTakeFps = fpsDecision.effectiveFps;
+                    if (!fpsDecision.exactMatch) {
+                        final int chosenFps = activeTakeFps;
+                        runOnUiThread(() -> showMessage(requestedFps + " fps unsupported on this lens · recording at " + chosenFps + " fps"));
+                    }
+                }
+
+                boolean hdrRequested = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
+                int hevcMain10Level = hdrRequested ? VideoRecordingCoordinator.findSupportedHevcMain10Level() : -1;
+                boolean wantHevc;
+                {
+                    wantHdr10 = hdrRequested
+                            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            && isHlg10Supported(characteristics)
+                            && hevcMain10Level > 0;
+                    if (hdrRequested && !wantHdr10) {
+                        runOnUiThread(() -> showMessage("10-bit HLG HDR unsupported on this lens · recording SDR"));
+                    }
+                    wantHevc = codecPref.contains("HEVC") || wantHdr10;
+                }
+
+                boolean usingHevc = false;
+                try {
+                    mediaRecorder.setVideoEncoder(wantHevc ? MediaRecorder.VideoEncoder.HEVC : MediaRecorder.VideoEncoder.H264);
+                    usingHevc = wantHevc;
+                } catch (RuntimeException fallbackH264) {
+
+                    mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
                     wantHdr10 = false;
                 }
-            } else if (!usingHevc) {
-                wantHdr10 = false;
-            }
-            if (!isContinuation) {
-                activeTakeUsingHevc = usingHevc;
-                activeTakeUsingHdr10 = wantHdr10;
-                activeTakeFilmLook = isVideoFilmLookEnabledForCapture(wantHdr10);
-                activeTakeVideoLut = activeTakeFilmLook
-                        ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
-                        : null;
-            }
-
-            if (audioCfg.enabled) {
-                mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                mediaRecorder.setAudioChannels(audioCfg.channels);
-                mediaRecorder.setAudioSamplingRate(48000);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                        && audioCfg.allowAudioZoom
-                        && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)) {
+                if (wantHdr10 && usingHevc && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hevcMain10Level > 0) {
                     try {
-                        float micZoom = Math.max(0f, Math.min(1f, (requestedZoom - 1.0f) / 4.0f));
-                        mediaRecorder.setPreferredMicrophoneFieldDimension(micZoom);
-                    } catch (Throwable ignored) {
+                        mediaRecorder.setVideoEncodingProfileLevel(
+                                android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
+                                hevcMain10Level);
+                    } catch (RuntimeException hdrFallback) {
+
+                        wantHdr10 = false;
+                    }
+                } else if (!usingHevc) {
+                    wantHdr10 = false;
+                }
+                {
+                    activeTakeUsingHevc = usingHevc;
+                    activeTakeUsingHdr10 = wantHdr10;
+                    activeTakeFilmLook = isVideoFilmLookEnabledForCapture(wantHdr10);
+                    activeTakeVideoLut = activeTakeFilmLook
+                            ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
+                            : null;
+                }
+
+                if (audioCfg.enabled) {
+                    mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                    mediaRecorder.setAudioChannels(audioCfg.channels);
+                    mediaRecorder.setAudioSamplingRate(48000);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            && audioCfg.allowAudioZoom
+                            && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)) {
+                        try {
+                            float micZoom = Math.max(0f, Math.min(1f, (requestedZoom - 1.0f) / 4.0f));
+                            mediaRecorder.setPreferredMicrophoneFieldDimension(micZoom);
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
-            }
-            mediaRecorder.setVideoSize(videoSize.getWidth(), videoSize.getHeight());
-            mediaRecorder.setVideoFrameRate(activeTakeFps);
+                mediaRecorder.setVideoSize(videoSize.getWidth(), videoSize.getHeight());
+                mediaRecorder.setVideoFrameRate(activeTakeFps);
 
-            String bitrateChoice = AppSettings.get(this, AppSettings.VIDEO_BITRATE, "High · 24 Mbps");
-            int bitrate = VideoRecordingCoordinator.computeBitrate(bitrateChoice);
-            if (wantHdr10) bitrate = Math.round(bitrate * 1.25f);
-            mediaRecorder.setVideoEncodingBitRate(bitrate);
-            if (audioCfg.enabled) mediaRecorder.setAudioEncodingBitRate(160_000);
-            if (!isContinuation) {
-                lockedVideoOrientation = jpegOrientation();
-            }
-            int currentCamOrient = jpegOrientation();
-            int orientHint = lockedVideoOrientation >= 0 ? lockedVideoOrientation : currentCamOrient;
-            mediaRecorder.setOrientationHint(orientHint);
-            Location loc = getCaptureLocation();
-            if (loc != null) {
-                mediaRecorder.setLocation((float) loc.getLatitude(), (float) loc.getLongitude());
-            }
-            mediaRecorder.setOutputFile(videoTempFile.getAbsolutePath());
-            mediaRecorder.prepare();
+                String bitrateChoice = AppSettings.get(this, AppSettings.VIDEO_BITRATE, "High · 24 Mbps");
+                int bitrate = VideoRecordingCoordinator.computeBitrate(bitrateChoice);
+                if (wantHdr10) bitrate = Math.round(bitrate * 1.25f);
+                mediaRecorder.setVideoEncodingBitRate(bitrate);
+                if (audioCfg.enabled) mediaRecorder.setAudioEncodingBitRate(160_000);
 
+                int currentCamOrient = jpegOrientation();
+                int orientHint = lockedVideoOrientation >= 0 ? lockedVideoOrientation : currentCamOrient;
+                mediaRecorder.setOrientationHint(orientHint);
+                Location loc = getCaptureLocation();
+                if (loc != null) {
+                    mediaRecorder.setLocation((float) loc.getLatitude(), (float) loc.getLongitude());
+                }
+                mediaRecorder.setOutputFile(videoTempFile.getAbsolutePath());
+                mediaRecorder.prepare();
+
+                recordingEncoderSurface = mediaRecorder.getSurface();
+                int pixelRotation = VideoRecordingCoordinator.rotationCorrection(currentCamOrient, orientHint);
+                PreviewLookLut segmentLookLut = (activeTakeFilmLook && !wantHdr10) ? activeTakeVideoLut : null;
+                Log.i("LikaLens", "Video orientation camera=" + cameraId + " front=" + isFrontCamera()
+                        + " cameraRotation=" + currentCamOrient + " takeRotation=" + orientHint
+                        + " pixelRotation=" + pixelRotation + " hdr10=" + wantHdr10
+                        + " filmLook=" + (segmentLookLut != null) + " fps=" + activeTakeFps);
+                if (!wantHdr10) {
+                    final MediaRecorder segmentRecorder = mediaRecorder;
+                    videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
+                            videoSize.getWidth(), videoSize.getHeight(), pixelRotation, segmentLookLut,
+                            () -> runOnUiThread(() -> {
+                                if (mediaRecorder != segmentRecorder) return;
+                                if (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) {
+                                    stopVideoRecording(true);
+                                    showMessage(segmentLookLut != null
+                                            ? "Video processing failed · recorded footage saved"
+                                            : "Video rotation failed · recorded footage saved");
+                                } else failVideoStart("Could not orient this camera for video.");
+                            }));
+                    recordingInputSurface = videoRotationSurface.inputSurface();
+                } else recordingInputSurface = recordingEncoderSurface;
+            }
             closeSessionOnly();
             SurfaceTexture texture = textureView.getSurfaceTexture();
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
             recordingPreviewSurface = new Surface(texture);
-            recordingEncoderSurface = mediaRecorder.getSurface();
-            int pixelRotation = !isContinuation ? 0
-                    : VideoRecordingCoordinator.rotationCorrection(currentCamOrient, orientHint);
-            PreviewLookLut segmentLookLut = (activeTakeFilmLook && !wantHdr10) ? activeTakeVideoLut : null;
-            Log.i("LikaLens", "Video orientation camera=" + cameraId + " front=" + isFrontCamera()
-                    + " cameraRotation=" + currentCamOrient + " takeRotation=" + orientHint
-                    + " pixelRotation=" + pixelRotation + " hdr10=" + wantHdr10
-                    + " filmLook=" + (segmentLookLut != null) + " fps=" + activeTakeFps);
-            if (pixelRotation != 0 || segmentLookLut != null) {
-                final MediaRecorder segmentRecorder = mediaRecorder;
-                videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
-                        videoSize.getWidth(), videoSize.getHeight(), pixelRotation, segmentLookLut,
-                        () -> runOnUiThread(() -> {
-                            if (mediaRecorder != segmentRecorder) return;
-                            if (videoState.isRecordingOrPaused()) {
-                                stopVideoRecording(true);
-                                showMessage(segmentLookLut != null
-                                        ? "Video processing failed · recorded footage saved"
-                                        : "Video rotation failed · recorded footage saved");
-                            } else failVideoStart("Could not orient this camera for video.");
-                        }));
-                recordingInputSurface = videoRotationSurface.inputSurface();
-            } else recordingInputSurface = recordingEncoderSurface;
             final Surface segmentInput = recordingInputSurface;
             List<Surface> outputs = Arrays.asList(recordingPreviewSurface, segmentInput);
             final long takeTicket = videoState.takeId();
@@ -3615,13 +3598,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         applyOpticalSettings(request, true);
                         applyZoom(request);
                         session.setRepeatingRequest(request.build(), previewMetadataCallback, cameraHandler);
-                        mediaRecorder.start();
                         if (!isContinuation) {
+                            mediaRecorder.start();
+                            videoStartedAt = SystemClock.elapsedRealtime();
                             playShutterSound(android.media.MediaActionSound.START_VIDEO_RECORDING);
                         }
                         videoState.markRecording();
-                        if (videoState.isPaused()) { mediaRecorder.pause(); videoPauseStartedAt = SystemClock.elapsedRealtime(); }
-                        videoStartedAt = SystemClock.elapsedRealtime();
                         String stabPref = AppSettings.get(MainActivity.this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
                         if (stabPref.startsWith("Locked")) {
                             lockedVideoPitch = smoothPitchAngle;
@@ -3645,7 +3627,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
                 @Override public void onConfigureFailed(CameraCaptureSession session) {
                     session.close();
-                    if (sessionEpoch.owns(sessionTicket) && videoState.owns(takeTicket))
+                    if (cameraDevice == owner && sessionEpoch.owns(sessionTicket) && videoState.owns(takeTicket))
                         failVideoStart("This camera could not configure video recording.");
                 }
             };
@@ -3686,6 +3668,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             }
             if (!configuredHdrSession) {
+                if (wantHdr10) throw new IllegalStateException("HLG session unavailable");
                 cameraDevice.createCaptureSession(outputs, sessionCallback, cameraHandler);
             }
         } catch (Exception e) {
@@ -3756,6 +3739,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
             }
+            if (sizeSupported && resolveVideoFpsForCamera(targetChars, activeTakeFps, videoSize).effectiveFps != activeTakeFps) {
+                showMessage("Other camera cannot sustain this frame rate · try 30 fps");
+                return false;
+            }
             boolean targetHdr10 = isHlg10Supported(targetChars);
             int targetOrient = jpegOrientationForCharacteristics(targetChars);
             VideoRecordingCoordinator.SwitchCompatibility compat = VideoRecordingCoordinator.checkMidTakeSwitch(
@@ -3807,6 +3794,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void failVideoStart(String message) {
+        if (videoState.isSwitchingCamera() && mediaRecorder != null) {
+            stopVideoRecording(false);
+            runOnUiThread(() -> {
+                if (!activityResumed || isFinishing() || isDestroyed()) return;
+                showMessage("Camera switch failed · ending recording");
+                if (cameraDevice != null && !videoState.isBusy()) ensurePreviewReaderAndCreateSession();
+            });
+            return;
+        }
         boolean hadPreviousSegments;
         List<File> toPublish = null;
         synchronized (videoPipelineLock) {
@@ -10040,7 +10036,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         if (stillCaptureState.isTimerRunning()) cancelTimerCountdown();
         boolean shouldStopVideo = videoState.isRecordingOrPaused()
                 || videoState.isPreparing()
-                || mediaRecorder != null
+                || (mediaRecorder != null && !preserveVideoSwitch)
                 || (!preserveVideoSwitch && videoState.isSwitchingCamera());
         if (shouldStopVideo) {
             stopVideoRecording(false);
