@@ -36,23 +36,25 @@ public final class VideoRecordingCoordinator {
     // Sensor timestamps can use different epochs on opposite sides of the phone.
     // Preserve frame cadence within each stream and elapsed speech time at handoff.
     static final class TakeClock {
-        private long last, origin, offset;
+        private long last, offset;
         private boolean started;
         private boolean switched;
 
         void changeSource() { switched = true; }
 
         long next(long sensorNs, long nowNs) {
-            if (!started) {
-                origin = sensorNs - nowNs;
-                started = true;
-            } else if (switched || sensorNs + offset <= last) {
-                // Anchor every switch to the first frame so scheduling jitter cannot accumulate.
-                offset = Math.max(last + 1L, origin + nowNs) - sensorNs;
+            // EGL feeds a MediaRecorder Surface on the monotonic clock. Camera
+            // timestamps can include hours of deep sleep. Use only their deltas.
+            long pts = sensorNs + offset;
+            if (!started || switched || pts <= last || pts > nowNs + 250_000_000L
+                    || pts < nowNs - 250_000_000L) {
+                pts = started ? Math.max(last + 1L, nowNs) : nowNs;
+                offset = pts - sensorNs;
             }
+            started = true;
             switched = false;
-            last = sensorNs + offset;
-            return last;
+            last = pts;
+            return pts;
         }
     }
 
