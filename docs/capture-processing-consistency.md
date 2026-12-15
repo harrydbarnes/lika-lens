@@ -177,3 +177,7 @@ Check a pink sky over a dark garden. Compare the red channel and cloud texture, 
 For Koda Easy Mode, compare rosy cheeks and forehead in mixed café lighting against white clothing. Check the change with skin protection on and off in both preview and saved output. Check pink skies and saturated red fabric separately. This is a colour-range adjustment and can affect similarly coloured objects.
 
 Check Koda Easy Mode under warm lamps with automatic white balance. Compare skin and pale walls with a red ribbon, foliage and small lights. Verify peach tones retain warmth and manual Kelvin and tint bypass the amber correction.
+
+### Dim front camera regression
+
+Compare Easy Mode JPEG + DNG with flash off and with screen flash under a warm lamp. Check still faces, small movements and a quick turn. With preview post-RAW boost above 100%, automatic selfies should retain camera AE. Otherwise check motion overrides stay within ISO 1600 (active) or 2400 (fast). Compare shadow colour speckles, hair detail and motion blur. Confirm screen brightness restores after capture and interruption. Repeat with manual settings and colour NR disabled.

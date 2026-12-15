@@ -874,12 +874,13 @@ final class RawDeveloper {
         return color;
     }
 
-    private static float resolveEffectiveChromaNr(Look look, RawArchive.Frame frame) {
+    static float resolveEffectiveChromaNr(Look look, RawArchive.Frame frame) {
         float effectiveChromaNr = look.chromaNr;
         if (look.easyMode && frame.sensitivityIso >= 400
                 && Math.abs(effectiveChromaNr - AppSettings.DEFAULT_COLOR_NR / 100f) < 0.01f) {
             effectiveChromaNr = Math.max(effectiveChromaNr,
-                    .25f + .15f * (1f - shadowRecoveryConfidence(frame.sensitivityIso)));
+                    .25f + .15f * (1f - shadowRecoveryConfidence(frame.sensitivityIso))
+                            + .45f * smoothstep(640f, 2400f, frame.sensitivityIso));
         }
         return effectiveChromaNr;
     }
@@ -1695,11 +1696,11 @@ final class RawDeveloper {
 
     static float sensorCleanup(Look look, RawArchive.Frame frame) {
         if (!look.easyMode || look.chromaNr <= 0f) return 0f;
-        return smoothstep(320f, 2400f, frame.sensitivityIso) * Math.min(1f, look.chromaNr / .15f);
+        return smoothstep(320f, 1800f, frame.sensitivityIso) * Math.min(1f, look.chromaNr / .15f);
     }
 
     static float cleanSite(float centre, float left, float right, float up, float down, float strength) {
-        float limit = .009f + .025f * strength;
+        float limit = .009f + .055f * strength;
         float spread = Math.max(Math.max(Math.abs(left - centre), Math.abs(right - centre)),
                 Math.max(Math.abs(up - centre), Math.abs(down - centre)));
         float weight = .70f * strength * (1f - smoothstep(.25f * limit, limit, spread))
