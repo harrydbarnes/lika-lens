@@ -3523,10 +3523,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 mediaRecorder.setVideoFrameRate(activeTakeFps);
 
                 String bitrateChoice = AppSettings.get(this, AppSettings.VIDEO_BITRATE, "High · 24 Mbps");
-                int bitrate = VideoRecordingCoordinator.computeBitrate(bitrateChoice);
-                if (wantHdr10) bitrate = Math.round(bitrate * 1.25f);
+                int bitrate = VideoRecordingCoordinator.recordingBitrate(bitrateChoice,
+                        videoSize.getHeight(), activeTakeFps, wantHdr10);
                 mediaRecorder.setVideoEncodingBitRate(bitrate);
-                if (audioCfg.enabled) mediaRecorder.setAudioEncodingBitRate(160_000);
+                if (audioCfg.enabled) mediaRecorder.setAudioEncodingBitRate(audioCfg.channels == 2 ? 192_000 : 128_000);
 
                 int currentCamOrient = jpegOrientation();
                 int orientHint = lockedVideoOrientation >= 0 ? lockedVideoOrientation : currentCamOrient;
@@ -3534,6 +3534,25 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 Location loc = getCaptureLocation();
                 if (loc != null) {
                     mediaRecorder.setLocation((float) loc.getLatitude(), (float) loc.getLongitude());
+                }
+                // Publishing copies the private recording before deleting it.
+                long free = getFilesDir().getUsableSpace();
+                if (free > 0) {
+                    long limit = (free - 128L * 1024 * 1024) / 2;
+                    if (limit < 5L * bitrate / 8) {
+                        failVideoStart("Free up space before recording video");
+                        return;
+                    }
+                    mediaRecorder.setMaxFileSize(limit);
+                    mediaRecorder.setOnInfoListener((recorder, what, extra) -> {
+                        if (what != MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING
+                                && what != MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) return;
+                        runOnUiThread(() -> {
+                            if (recorder != mediaRecorder || !activityResumed || isFinishing() || isDestroyed()) return;
+                            stopVideoRecording(true);
+                            showMessage("Recording ended to leave room for saving");
+                        });
+                    });
                 }
                 mediaRecorder.setOutputFile(videoTempFile.getAbsolutePath());
                 mediaRecorder.prepare();
@@ -3739,6 +3758,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
             }
+            if (sizeSupported && !activeTakeUsingHdr10 && targetMap != null) {
+                Size[] textures = targetMap.getOutputSizes(SurfaceTexture.class);
+                sizeSupported = textures != null && Arrays.asList(textures).contains(videoSize);
+            }
             if (sizeSupported && resolveVideoFpsForCamera(targetChars, activeTakeFps, videoSize).effectiveFps != activeTakeFps) {
                 showMessage("Other camera cannot sustain this frame rate · try 30 fps");
                 return false;
@@ -3771,12 +3794,34 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private Size chooseVideoSize(Size[] sizes) {
+        if (sizes != null && characteristics != null && AppSettings.get(this, AppSettings.VIDEO_RESOLUTION,
+                AppSettings.VIDEO_RESOLUTIONS[0]).startsWith("4K")) {
+            try {
+                android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+                boolean hot = Build.VERSION.SDK_INT >= 29 && pm != null
+                        && pm.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_SEVERE;
+                int fps = VideoRecordingCoordinator.computeTargetFps(AppSettings.get(this,
+                        AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)));
+                boolean hdr = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
+                boolean hevc = hdr || AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264").contains("HEVC");
+                int rate = VideoRecordingCoordinator.recordingBitrate(AppSettings.get(this,
+                        AppSettings.VIDEO_BITRATE, "High"), 2160, fps, hdr);
+                StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                Size uhd = new Size(3840, 2160);
+                if (!hot && Arrays.asList(sizes).contains(uhd) && map != null
+                        && (hdr || Arrays.asList(map.getOutputSizes(SurfaceTexture.class)).contains(uhd))
+                        && resolveVideoFpsForCamera(characteristics, fps, uhd).exactMatch
+                        && VideoRecordingCoordinator.supportsUhd(hevc, hdr, fps, rate)) return uhd;
+            } catch (RuntimeException unavailable) {
+                Log.w("LikaLens", "Could not verify UHD support", unavailable);
+            }
+        }
         return VideoRecordingCoordinator.chooseVideoSize(sizes);
     }
 
     private String videoProfileLabel() {
         String base = VideoRecordingCoordinator.formatProfileLabel(videoSize,
-                AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)),
+                (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) ? activeTakeFps + " fps" : AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)),
                 AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen"));
         String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
         if (stab.startsWith("Locked")) {
@@ -8619,7 +8664,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private void applyOpticalSettings(CaptureRequest.Builder builder, boolean isVideo) {
         if (characteristics == null || builder == null) return;
         String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
-        boolean wantOis = !stab.startsWith("Off");
+        boolean actionVideo = isVideo && stab.startsWith("Active");
+        int[] availableEis = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+        boolean previewEis = actionVideo && Build.VERSION.SDK_INT >= 33 && availableEis != null
+                && hasCapability(availableEis, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION);
+        boolean wantOis = !stab.startsWith("Off") && !previewEis;
         boolean wantEis = isVideo && (stab.startsWith("Cinema") || stab.startsWith("Locked") || stab.startsWith("Active"));
 
         int[] oisModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
@@ -8633,7 +8682,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
         int[] eisModes = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
         if (eisModes != null) {
-            int targetEis = wantEis ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            int targetEis = previewEis ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+                    : wantEis ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
                     : CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
             if (Arrays.stream(eisModes).anyMatch(m -> m == targetEis)) {
                 builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, targetEis);
@@ -8700,7 +8750,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 true, true, effFps,
                 expRange.getLower(), expRange.getUpper(),
                 sensRange.getLower(), sensRange.getUpper(),
-                meteredExposureNs, meteredIso, currentEvOffset);
+                meteredExposureNs, meteredIso, 0f); // AE metering already includes compensation.
         if (!plan.engaged) {
             if (!video180FallbackNotified && plan.fallbackReason != null
                     && plan.fallbackReason.startsWith("Bright scene")) {

@@ -291,6 +291,9 @@ public final class VideoRecordingCoordinator {
             return new Shutter180Plan(false, targetNs, frameNs, 0,
                     "Bright scene requires faster shutter than 1/" + (2 * safeFps) + " s");
         }
+        if (rawIso > maxIso * 1.10) {
+            return new Shutter180Plan(false, targetNs, frameNs, 0, "Low light requires a longer exposure");
+        }
         int clampedIso = (int) Math.max(minIso, Math.min(maxIso, Math.round(rawIso)));
         return new Shutter180Plan(true, targetNs, frameNs, clampedIso, null);
     }
@@ -510,6 +513,29 @@ public final class VideoRecordingCoordinator {
     /**
      * Computes the target video encoding bitrate based on user preference string.
      */
+    static int recordingBitrate(String quality, int height, int fps, boolean hdr) {
+        double scale = (height >= 2160 ? 2.5 : 1.0) * (fps > 30 ? 1.5 : 1.0) * (hdr ? 1.25 : 1.0);
+        return (int) Math.min(120_000_000L, Math.round(computeBitrate(quality) * scale));
+    }
+
+    static boolean supportsUhd(boolean hevc, boolean hdr, int fps, int bitrate) {
+        String mime = hevc ? "video/hevc" : "video/avc";
+        for (android.media.MediaCodecInfo codec : new android.media.MediaCodecList(
+                android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            if (!codec.isEncoder()) continue;
+            if (android.os.Build.VERSION.SDK_INT >= 29 && !codec.isHardwareAccelerated()) continue;
+            try {
+                android.media.MediaCodecInfo.CodecCapabilities caps = codec.getCapabilitiesForType(mime);
+                if (hdr && Arrays.stream(caps.profileLevels).noneMatch(p ->
+                        p.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)) continue;
+                android.media.MediaCodecInfo.VideoCapabilities v = caps.getVideoCapabilities();
+                if (v != null && v.areSizeAndRateSupported(3840, 2160, fps)
+                        && v.getBitrateRange().contains(bitrate)) return true;
+            } catch (IllegalArgumentException ignored) { /* different MIME */ }
+        }
+        return false;
+    }
+
     public static int computeBitrate(String bitrateChoice) {
         if (bitrateChoice == null) return 24_000_000;
         if (bitrateChoice.startsWith("Ultra")) return 35_000_000;

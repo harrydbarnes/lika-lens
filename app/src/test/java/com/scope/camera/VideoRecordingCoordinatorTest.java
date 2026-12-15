@@ -13,6 +13,15 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertArrayEquals;
 
 public class VideoRecordingCoordinatorTest {
+    @org.junit.Test public void rateTracksResolutionAndCadence() {
+        assertEquals(24_000_000, VideoRecordingCoordinator.recordingBitrate("High", 1080, 25, false));
+        assertEquals(36_000_000, VideoRecordingCoordinator.recordingBitrate("High", 1080, 60, false));
+        assertEquals(60_000_000, VideoRecordingCoordinator.recordingBitrate("High", 2160, 30, false));
+        assertEquals(120_000_000, VideoRecordingCoordinator.recordingBitrate("Ultra", 2160, 60, true));
+        assertFalse(VideoRecordingCoordinator.evaluate180Shutter(true, true, 30,
+                1000L, 100000000L, 50, 3200, 33000000L, 3000, 0f).engaged);
+    }
+
     @org.junit.Test public void switchPreservesElapsedAudioTimeAcrossDifferentSensorEpochs() {
         VideoRecordingCoordinator.TakeClock clock = new VideoRecordingCoordinator.TakeClock();
         assertEquals(9000L, clock.next(9000, 100));

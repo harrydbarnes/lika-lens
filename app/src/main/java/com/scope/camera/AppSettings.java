@@ -135,6 +135,8 @@ final class AppSettings {
             "30 fps",
             "60 fps"
     };
+    static final String VIDEO_RESOLUTION = "video_resolution";
+    static final String[] VIDEO_RESOLUTIONS = {"1080p · Full HD", "4K · UHD"};
     static final String VIDEO_ASPECT = "video_aspect";
     static final String VIDEO_BITRATE = "video_bitrate";
     static final String[] VIDEO_BITRATE_CHOICES = {
