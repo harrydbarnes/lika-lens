@@ -6,6 +6,7 @@ final class SceneMotion {
     private final int[] previous = new int[64 * 48];
     private long last = -1;
     private int state, steadyPairs, speed;
+    private boolean fastCandidate;
     static final int SMALL = 1, ACTIVE = 2, FAST = 3;
     synchronized int speed(long now) { return read(now) == MOVING ? speed : 0; }
 
@@ -20,32 +21,52 @@ final class SceneMotion {
         boolean paired = (last >= 0 && now >= last && now - last <= 450);
         // Compensate uniform lighting changes before counting local differences.
         int sum = 0;
-        for (int i = 0; i < previous.length; i += 5) {
+        for (int i = 0; i < previous.length; i++) {
             int c = pixels[i];
             sum += ((54 * ((c >> 16) & 255) + 183 * ((c >> 8) & 255) + 19 * (c & 255)) >> 8) - previous[i];
         }
-        int offset = sum / ((previous.length + 4) / 5);
-        int changed = 0, peak = 0;
+        int offset = sum / previous.length;
+        int changed = 0, peak = 0, strongPeak = 0, strongCount = 0;
         for (int y = 0; y < 48; y += 8) for (int x = 0; x < 64; x += 8) {
-            int tile = 0;
+            int tile = 0, strong = 0;
             for (int j = y; j < y + 8; j++) for (int i = j * 64 + x; i < j * 64 + x + 8; i++) {
                 int c = pixels[i];
                 int luma = (54 * ((c >> 16) & 255) + 183 * ((c >> 8) & 255) + 19 * (c & 255)) >> 8;
-                if (Math.abs(luma - previous[i] - offset) > 16) tile++;
+                int delta = Math.abs(luma - previous[i] - offset);
+                if (delta > 16) tile++;
+                if (delta > 32) strong++;
                 previous[i] = luma;
             }
             peak = Math.max(peak, tile);
+            strongPeak = Math.max(strongPeak, strong);
+            strongCount += strong;
             changed += tile;
         }
+        // Keep the stack veto through a quiet pair, but expire shutter overrides immediately.
+        boolean repeated = paired && fastCandidate;
         last = now;
-        if (!paired) { steadyPairs = 0; state = UNKNOWN; }
-        else if (peak >= 5 || changed >= 60) {
-            speed = changed >= 210 || peak >= 48 ? FAST : peak >= 12 || changed >= 100 ? ACTIVE : SMALL;
+        speed = 0;
+        fastCandidate = false;
+        if (!paired || Math.abs(offset) > 18) {
+            steadyPairs = 0;
+            state = UNKNOWN;
+        } else if (peak >= 5 || changed >= 60) {
             steadyPairs = 0;
             state = MOVING;
-        }
-        else if (Math.abs(offset) > 18) { steadyPairs = 0; state = UNKNOWN; }
-        else if (++steadyPairs >= 2) state = STILL;
+            // Scattered low-contrast changes are enough to reject stacking, but
+            // only a concentrated change justifies trading sensor light for speed.
+            int average = changed / 48;
+            int strongAverage = strongCount / 48;
+            boolean concentrated = peak >= 16 && peak >= average * 2 + 4;
+            boolean distinct = strongPeak >= 5 && strongPeak >= strongAverage * 2 + 4 + average / 3;
+            if (strongPeak >= 40 || (distinct && strongPeak >= 12)
+                    || (concentrated && peak >= 24 && strongPeak >= 6)) {
+                fastCandidate = strongPeak >= 48 || (strongCount >= 210 && strongPeak >= 24);
+                speed = fastCandidate && repeated ? FAST : ACTIVE;
+            } else if (distinct || concentrated) {
+                speed = SMALL;
+            }
+        } else if (++steadyPairs >= 2) state = STILL;
     }
 
     // Preserve metered brightness, with a hard ISO ceiling.
@@ -63,6 +84,9 @@ final class SceneMotion {
         if (selfie) {
             if (speed == SMALL && iso >= 1000) return null;
             maxIso = Math.min(maxIso, speed == FAST ? 2400 : 1600);
+        } else {
+            // Reserve the largest ISO trade for sustained, high-contrast action.
+            maxIso = Math.min(maxIso, speed == FAST ? 4000 : speed == ACTIVE ? 2000 : 1200);
         }
         long goal = speed == FAST ? 4_000_000L : speed == ACTIVE ? 8_000_000L : 16_666_667L;
         if (speed <= 0 || ns <= goal || iso <= 0 || maxIso <= iso) return null;
