@@ -38,12 +38,9 @@ final class VideoRotationSurface implements AutoCloseable {
             + " vec4 c = texture2D(camera, v);\n"
             + " if (useLut > 0.5) {\n"
             + "  vec3 p = clamp(c.rgb, 0.0, 1.0) * (lutSize - 1.0);\n"
-            + "  vec3 lo = floor(p); vec3 hi = min(lo + 1.0, vec3(lutSize - 1.0)); vec3 t = p - lo;\n"
-            + "  vec3 z0 = mix(mix(sampleCube(lo), sampleCube(vec3(hi.r, lo.g, lo.b)), t.r),\n"
-            + "                mix(sampleCube(vec3(lo.r, hi.g, lo.b)), sampleCube(vec3(hi.r, hi.g, lo.b)), t.r), t.g);\n"
-            + "  vec3 z1 = mix(mix(sampleCube(vec3(lo.r, lo.g, hi.b)), sampleCube(vec3(hi.r, lo.g, hi.b)), t.r),\n"
-            + "                mix(sampleCube(vec3(lo.r, hi.g, hi.b)), sampleCube(hi), t.r), t.g);\n"
-            + "  c.rgb = mix(z0, z1, t.b);\n"
+            // R and B interpolate in hardware within each green slice.
+            + "  float g = floor(p.g);\n"
+            + "  c.rgb = mix(sampleCube(vec3(p.r,g,p.b)), sampleCube(vec3(p.r,min(g+1.,lutSize-1.),p.b)),fract(p.g));\n"
             + " }\n"
             + " gl_FragColor = c;\n"
             + "}";
@@ -172,8 +169,8 @@ final class VideoRotationSurface implements AutoCloseable {
             lutTextureId = lutNames[0];
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId);
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
@@ -205,6 +202,21 @@ final class VideoRotationSurface implements AutoCloseable {
         texture.setOnFrameAvailableListener(t -> renderFrame(), handler);
     }
 
+    private final VideoRecordingCoordinator.TakeClock clock = new VideoRecordingCoordinator.TakeClock();
+
+    void switchSource(int degrees) {
+        float[] next = VideoRecordingCoordinator.recordingVertices(degrees, width, height);
+        // Queue before the new camera session can deliver its first frame.
+        if (!handler.post(() -> {
+            if (state != State.ACTIVE) return;
+            vertices.position(0);
+            vertices.put(next);
+            vertices.position(0);
+            GLES20.glVertexAttribPointer(positionAttr, 2, GLES20.GL_FLOAT, false, 0, vertices);
+            clock.changeSource();
+        })) throw new IllegalStateException("Video renderer stopped");
+    }
+
     private void renderFrame() {
         if (state != State.ACTIVE) return;
         try {
@@ -214,7 +226,7 @@ final class VideoRotationSurface implements AutoCloseable {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             GLES20.glUniformMatrix4fv(textureMatrixUniform, 1, false, samplingMatrix, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-            check(EGLExt.eglPresentationTimeANDROID(display, window, texture.getTimestamp()), "set frame timestamp");
+            check(EGLExt.eglPresentationTimeANDROID(display, window, clock.next(texture.getTimestamp(), System.nanoTime())), "set frame timestamp");
             check(EGL14.eglSwapBuffers(display, window), "submit recording frame");
         } catch (RuntimeException e) {
             state = State.FAILED;

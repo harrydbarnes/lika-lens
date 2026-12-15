@@ -1,3 +1,9 @@
+## Continuous recording update
+
+The previous device results below apply to the segmented implementation only. New takes use one recorder and file. The SDR renderer retains the last encoded picture through the camera gap by advancing the next frame timestamp. HLG stays direct and requires compatible orientation. Concurrent camera access is not assumed.
+
+On device, record continuous counted speech through ten rear/selfie switches in both orientations. Inspect decoded AAC for missing syllables and timestamps, look for black frames, and measure picture hold and lip sync before and after each switch. Repeat while paused, muted, locked, and interrupted. Verify cancellation and forced switch failure preserve the take. Compare 1080p and 4K, 25/30/60 fps, H.264 and HEVC, HLG constraints, all six SDR looks, mixed lighting, focus tracking and a sustained warm-device run. Check the selected bitrate, actual resolution, free space cut-off and thermal fallback.
+
 # Camera-switch video orientation
 
 The take keeps one playback rotation matrix, taken from the camera at recording start. Rear and front sensors can have opposite mounts (90° and 270° on the tested Pixel 11 Pro). Assigning the same MP4 orientation hint to every segment does not change their encoded pixels, so the switched camera could play upside down.

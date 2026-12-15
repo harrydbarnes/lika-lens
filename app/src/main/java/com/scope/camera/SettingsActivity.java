@@ -415,15 +415,28 @@ public class SettingsActivity extends Activity {
     private void populateVideoSettings() {
         boolean hdrEnabled = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
         beginSection("VIDEO RECORDING & SHUTTER", "Frame cadence, codec, HDR, shutter angle, and stabilization.");
-        addChoice("Video frame rate", "Recording cadence (validated against active camera FPS ranges)", AppSettings.VIDEO_FPS,
+        addProjectedChoice("Recording preset", "Applies frame rate, shutter and stabilisation. Fine-tune below.",
+                new String[]{"Everyday · 30 fps", "Cinematic · 24 fps", "Action · 60 fps"}, "Choose", option -> {
+                    boolean action = option.startsWith("Action");
+                    boolean cinema = option.startsWith("Cinematic");
+                    AppSettings.prefs(this).edit()
+                            .putString(AppSettings.VIDEO_FPS, AppSettings.VIDEO_FPS_CHOICES[action ? 3 : cinema ? 0 : 2])
+                            .putString(AppSettings.VIDEO_SHUTTER_MODE, cinema ? AppSettings.VIDEO_SHUTTER_180 : AppSettings.VIDEO_SHUTTER_AUTO)
+                            .putString(AppSettings.STABILIZATION, AppSettings.STABILIZATION_CHOICES[action ? 2 : 0])
+                            .apply();
+                    rebuildContent(false);
+                });
+        addChoice("Resolution", "1080p is best for switching lenses. 4K falls back to Full HD if unavailable or the phone is hot.",
+                AppSettings.VIDEO_RESOLUTION, AppSettings.VIDEO_RESOLUTIONS, AppSettings.VIDEO_RESOLUTIONS[0]);
+        addChoice("Video frame rate", "Try 25 fps under UK lighting. Actual rate depends on the lens.", AppSettings.VIDEO_FPS,
                 AppSettings.VIDEO_FPS_CHOICES, AppSettings.defaultVideoFps(this));
-        addChoice("Video framing", "Recording aspect ratio", AppSettings.VIDEO_ASPECT,
+        addChoice("Video framing", "Viewfinder framing guide. The video retains the full frame.", AppSettings.VIDEO_ASPECT,
                 new String[]{"16:9 Widescreen", "2.39:1 Cinemascope"}, "16:9 Widescreen");
-        addChoice("Video bitrate", "Target encoder bitrate (scaled automatically when HDR is active)", AppSettings.VIDEO_BITRATE,
+        addChoice("Video bitrate", "Base rate at 1080p up to 30 fps. Increases for 4K, higher frame rates and HDR.", AppSettings.VIDEO_BITRATE,
                 AppSettings.VIDEO_BITRATE_CHOICES, "High · 24 Mbps");
         addChoice("Video codec",
                 hdrEnabled ? "HEVC (H.265) is required while 10-bit HLG HDR is active"
-                        : "H.264 for broad compatibility or HEVC for smaller files and 10-bit HDR",
+                        : "H.264 for broad compatibility or HEVC for efficient compression and 10-bit HDR",
                 AppSettings.VIDEO_CODEC,
                 new String[]{"H.264 · Universal", "HEVC (H.265) · High Efficiency"}, "H.264 · Universal");
         addSwitch("10-bit HLG HDR video", "Record 10-bit HLG HDR where the sensor supports HLG10; selects HEVC automatically", AppSettings.VIDEO_HDR, false);

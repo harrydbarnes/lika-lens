@@ -54,7 +54,7 @@ final class VideoStateMachine {
     }
 
     boolean isPaused() {
-        return state == State.PAUSED;
+        return state == State.PAUSED || (state == State.SWITCHING_CAMERA && resumeAfterSwitch == State.PAUSED);
     }
 
     boolean isSwitchingCamera() {
