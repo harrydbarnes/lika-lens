@@ -27,3 +27,7 @@ Quarter-turn corrections fit the frame without stretching. Camera sessions, `Vid
 - QA videos are local-only and excluded from Git. Only videos created by this QA run were removed from the phone; pre-existing recordings were preserved.
 
 References: [MediaRecorder orientation hints](https://developer.android.com/reference/android/media/MediaRecorder#setOrientationHint(int)), [SurfaceTexture transforms](https://developer.android.com/reference/android/graphics/SurfaceTexture#getTransformMatrix(float[])).
+
+### Regression after phone sleep
+
+Record a short spoken clip after the phone has slept, including rear to front and back. Inspect both stream start times as well as duration with ffprobe. A previous clip had 3.59 seconds of video starting at 6738.9893 seconds against audio at zero. Check that both tracks begin close together, that seeking and playback work from zero, and that lips stay in sync. Repeat without switching and with pause/resume.

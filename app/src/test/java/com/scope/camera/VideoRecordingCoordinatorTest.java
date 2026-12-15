@@ -34,15 +34,29 @@ public class VideoRecordingCoordinatorTest {
                 1000L, 100000000L, 50, 3200, 33000000L, 3000, 0f).engaged);
     }
 
+    @org.junit.Test public void cameraUptimeCannotDelayVideoRelativeToAudio() {
+        VideoRecordingCoordinator.TakeClock clock = new VideoRecordingCoordinator.TakeClock();
+        long now = 80_000_000_000L;
+        long camera = now + 6_738_989_300_000L;
+        assertEquals(now, clock.next(camera, now));
+        assertEquals(now + 41_800_000L, clock.next(camera + 41_800_000L, now + 45_000_000L));
+        clock.changeSource();
+        assertEquals(now + 350_000_000L, clock.next(123L, now + 350_000_000L));
+        // A late buffer can arrive even after a source change.
+        assertEquals(now + 390_000_000L, clock.next(camera + 390_000_000L, now + 390_000_000L));
+        clock.changeSource();
+        assertEquals(now + 3_588_767_000L, clock.next(camera + 3_588_767_000L, now + 3_588_767_000L));
+    }
+
     @org.junit.Test public void switchPreservesElapsedAudioTimeAcrossDifferentSensorEpochs() {
         VideoRecordingCoordinator.TakeClock clock = new VideoRecordingCoordinator.TakeClock();
-        assertEquals(9000L, clock.next(9000, 100));
-        assertEquals(9033L, clock.next(9033, 134));
+        assertEquals(100L, clock.next(9000, 100));
+        assertEquals(133L, clock.next(9033, 134));
         clock.changeSource();
-        assertEquals(9334L, clock.next(7, 434));
-        assertEquals(9367L, clock.next(40, 468));
+        assertEquals(434L, clock.next(7, 434));
+        assertEquals(467L, clock.next(40, 468));
         clock.changeSource();
-        assertEquals(9568L, clock.next(1000000, 668));
+        assertEquals(668L, clock.next(1000000, 668));
     }
 
 
