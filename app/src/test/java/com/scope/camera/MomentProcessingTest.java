@@ -26,6 +26,25 @@ public class MomentProcessingTest {
         assertFalse(SceneMotion.canAdapt("Torch", true, true, 100));
     }
 
+    @Test public void dimSelfiesKeepLightAndLimitMotionIso() {
+        long ns = 66_240_839L;
+        assertNull(SceneMotion.action(ns, 1231, 1000, 6400, SceneMotion.SMALL, true));
+        for (int speed : new int[]{SceneMotion.ACTIVE, SceneMotion.FAST}) {
+            long[] plan = SceneMotion.action(ns, 1231, 1000, 6400, speed, true);
+            assertTrue(plan[1] <= (speed == SceneMotion.FAST ? 2400 : 1600));
+            assertEquals((double) ns * 1231, (double) plan[0] * plan[1], plan[0]);
+        }
+        assertNull(SceneMotion.action(ns, 1231, 1000, 1300, SceneMotion.FAST, true));
+        RawArchive.Frame f = new RawArchive.Frame();
+        RawDeveloper.Look l = new RawDeveloper.Look();
+        l.easyMode = true;
+        l.chromaNr = AppSettings.DEFAULT_COLOR_NR / 100f;
+        f.sensitivityIso = 4923;
+        assertTrue(RawDeveloper.resolveEffectiveChromaNr(l, f) >= .70f);
+        l.chromaNr = 0f;
+        assertEquals(0f, RawDeveloper.resolveEffectiveChromaNr(l, f), 0f);
+    }
+
     @Test public void sensorNoiseIsReducedWithoutBlendingAcrossEdges() {
         assertTrue(RawDeveloper.cleanSite(.055f,.05f,.05f,.05f,.05f,1f) < .053f);
         assertEquals(.055f, RawDeveloper.cleanSite(.055f,.05f,.3f,.05f,.05f,1f), 0f);

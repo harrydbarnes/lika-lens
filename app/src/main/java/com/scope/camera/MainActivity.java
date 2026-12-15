@@ -546,6 +546,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (exposure != null && exposure > 0L && iso != null && iso > 0) {
                 lastMeteredExposureNs = exposure;
                 lastMeteredIso = iso;
+                Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+                lastMeteredBoost = boost == null ? 100 : boost;
                 meterUpdatedAt = SystemClock.elapsedRealtime();
                 autoFlashClear = clearFlash;
                 if (VideoRecordingCoordinator.canAutoEngage180Shutter(
@@ -671,6 +673,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private volatile boolean autoFlashClear;
     private volatile long meterUpdatedAt; // monotonic timestamp of the latest valid exposure pair
     private volatile long lastMeteredExposureNs = 0L;
+    private volatile int lastMeteredBoost = 100;
     private volatile int lastMeteredIso = 0;
     private volatile long lastVideo180StepAt = 0L;
     private float pendingZoomSettleScale = 1.0f;
@@ -6178,7 +6181,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                     runOnUiThread(() -> {
                         if(!delayedCaptureEpoch.owns(flashTicket)) return;
-                        screenFlashOverlay.animate().alpha(0f).setDuration(240).withEndAction(() -> {
+                        screenFlashOverlay.animate().alpha(0f).setStartDelay(200L).setDuration(160L).withEndAction(() -> {
                             if(!delayedCaptureEpoch.owns(flashTicket)) return;
                             screenFlashOverlay.setVisibility(View.GONE);
                             restoreScreenFlashBrightness();
@@ -6234,13 +6237,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 isAstro = false;
             long now = SystemClock.elapsedRealtime();
             int speed = sceneMotion.speed(now);
-            boolean adapt = rawCapture && manualSupported && !manualExposure && !aeLocked
+            boolean selfie = isFrontCamera();
+            // Manual shutter/ISO alone cannot reproduce the preview’s additional digital gain.
+            boolean keepAuto = selfie && lastMeteredBoost > 100;
+            if (keepAuto && !astroSetting.startsWith("Always")) isAstro = false;
+            boolean adapt = !keepAuto && rawCapture && manualSupported && !manualExposure && !aeLocked
                     && captureLook.easyMode && !timerTorchActive && !isAstro
                     && SceneMotion.canAdapt(flashMode, !isFrontCamera(), autoFlashClear, now - meterUpdatedAt);
             Range<Long> times = adapt ? characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) : null;
             Range<Integer> sensitivities = adapt ? characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) : null;
             long[] action = times == null || sensitivities == null ? null :
-                    SceneMotion.action(meteredExposure, meteredIso, times.getLower(), sensitivities.getUpper(), speed);
+                    SceneMotion.action(meteredExposure, meteredIso, times.getLower(), sensitivities.getUpper(), speed, selfie);
             if (action != null && (!times.contains(action[0]) || !sensitivities.contains((int) action[1]))) action = null;
             boolean handheld = times != null && sensitivities != null && astroSetting.startsWith("Auto")
                     && meteredExposure <= 40_000_000L && deviceStabilityScore < 1.5f

@@ -54,6 +54,16 @@ final class SceneMotion {
     }
 
     static long[] action(long ns, int iso, long minNs, int maxIso, int speed) {
+        return action(ns, iso, minNs, maxIso, speed, false);
+    }
+
+    static long[] action(long ns, int iso, long minNs, int maxIso, int speed, boolean selfie) {
+        // Leave dim selfies on camera AE for small movements. Reserve shorter
+        // exposures for clear motion without pushing the front sensor to ISO 6400.
+        if (selfie) {
+            if (speed == SMALL && iso >= 1000) return null;
+            maxIso = Math.min(maxIso, speed == FAST ? 2400 : 1600);
+        }
         long goal = speed == FAST ? 4_000_000L : speed == ACTIVE ? 8_000_000L : 16_666_667L;
         if (speed <= 0 || ns <= goal || iso <= 0 || maxIso <= iso) return null;
         int limit = Math.min(maxIso, 6400);
