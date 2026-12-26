@@ -724,6 +724,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private final List<File> videoSegments = new ArrayList<>();
     private AlertDialog videoRecoveryDialog;
     private boolean videoRecoveryDeferred;
+    private Object videoThermalListener; // PowerManager.OnThermalStatusChangedListener (API 29+)
+    private volatile boolean videoThermalWarned;
+    private volatile boolean videoThermalStopping;
     private final InteractionState.Lock videoLock = new InteractionState.Lock();
     private String cameraId;
     private String mainCameraId;
@@ -1227,6 +1230,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             cameraHandler = null;
         }
         cancelAudioZoomRamp();
+        unregisterVideoThermalListener();
         audioZoomExecutor.shutdownNow();
         processor.shutdown();
         ioExecutor.shutdown();
@@ -3742,6 +3746,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                             }
                             videoStartedAt = SystemClock.elapsedRealtime();
                             playShutterSound(android.media.MediaActionSound.START_VIDEO_RECORDING);
+                            registerVideoThermalListener();
                         }
                         videoState.markRecording();
                         kickAudioZoomRamp();
@@ -3773,29 +3778,42 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             };
 
-            boolean configuredHdrSession = false;
-            if (wantHdr10 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            boolean configuredSession = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 try {
                     android.hardware.camera2.params.OutputConfiguration previewOut =
                             new android.hardware.camera2.params.OutputConfiguration(recordingPreviewSurface);
                     android.hardware.camera2.params.OutputConfiguration videoOut =
                             new android.hardware.camera2.params.OutputConfiguration(segmentInput);
-                    videoOut.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
-                    if (videoRotationSurface == null) {
-                        try {
-                            videoOut.setTimestampBase(android.hardware.camera2.params.OutputConfiguration.TIMESTAMP_BASE_MONOTONIC);
-                        } catch (IllegalArgumentException ignored) {
-                        }
+                    long[] availableUseCases = characteristics != null
+                            ? characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES)
+                            : null;
+                    if (VideoRecordingCoordinator.supportsStreamUseCase(
+                            availableUseCases, android.hardware.camera2.CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW)) {
+                        previewOut.setStreamUseCase(android.hardware.camera2.CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW);
                     }
-                    android.hardware.camera2.params.DynamicRangeProfiles drProfiles =
-                            characteristics != null ? characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES) : null;
-                    if (drProfiles != null) {
-                        java.util.Set<Long> constraints = drProfiles.getProfileCaptureRequestConstraints(
-                                android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
-                        if (constraints != null && !constraints.isEmpty()
-                                && !constraints.contains(android.hardware.camera2.params.DynamicRangeProfiles.STANDARD)
-                                && constraints.contains(android.hardware.camera2.params.DynamicRangeProfiles.HLG10)) {
-                            previewOut.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                    if (VideoRecordingCoordinator.supportsStreamUseCase(
+                            availableUseCases, android.hardware.camera2.CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_VIDEO_RECORD)) {
+                        videoOut.setStreamUseCase(android.hardware.camera2.CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_VIDEO_RECORD);
+                    }
+                    if (wantHdr10) {
+                        videoOut.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                        if (videoRotationSurface == null) {
+                            try {
+                                videoOut.setTimestampBase(android.hardware.camera2.params.OutputConfiguration.TIMESTAMP_BASE_MONOTONIC);
+                            } catch (IllegalArgumentException ignored) {
+                            }
+                        }
+                        android.hardware.camera2.params.DynamicRangeProfiles drProfiles =
+                                characteristics != null ? characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES) : null;
+                        if (drProfiles != null) {
+                            java.util.Set<Long> constraints = drProfiles.getProfileCaptureRequestConstraints(
+                                    android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                            if (constraints != null && !constraints.isEmpty()
+                                    && !constraints.contains(android.hardware.camera2.params.DynamicRangeProfiles.STANDARD)
+                                    && constraints.contains(android.hardware.camera2.params.DynamicRangeProfiles.HLG10)) {
+                                previewOut.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                            }
                         }
                     }
                     List<android.hardware.camera2.params.OutputConfiguration> outConfigs = Arrays.asList(previewOut, videoOut);
@@ -3809,12 +3827,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                                     camExec,
                                     sessionCallback);
                     cameraDevice.createCaptureSession(sessionConfig);
-                    configuredHdrSession = true;
-                } catch (Throwable hdrSessionErr) {
-                    configuredHdrSession = false;
+                    configuredSession = true;
+                } catch (Throwable sessionConfigErr) {
+                    configuredSession = false;
                 }
             }
-            if (!configuredHdrSession) {
+            if (!configuredSession) {
                 if (wantHdr10) throw new IllegalStateException("HLG session unavailable");
                 cameraDevice.createCaptureSession(outputs, sessionCallback, cameraHandler);
             }
@@ -4046,6 +4064,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             videoTempFile = null;
             closeSessionOnly();
             cancelAudioZoomRamp();
+            unregisterVideoThermalListener();
             if (videoRotationSurface != null) videoRotationSurface.stopRendering();
             if (mediaRecorder != null && shouldStopRecorder) {
                 try {
@@ -4150,6 +4169,61 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         recordingPreviewSurface = null;
     }
 
+    private void registerVideoThermalListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        unregisterVideoThermalListener();
+        videoThermalWarned = false;
+        videoThermalStopping = false;
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        if (pm == null) return;
+        final long takeId = videoState.takeId();
+        android.os.PowerManager.OnThermalStatusChangedListener listener = status -> {
+            if (!videoState.owns(takeId) || (!videoState.isRecordingOrPaused() && !videoState.isSwitchingCamera())) {
+                return;
+            }
+            VideoRecordingCoordinator.ThermalAction action =
+                    VideoRecordingCoordinator.thermalActionForStatus(status, videoThermalWarned);
+            if (action == VideoRecordingCoordinator.ThermalAction.WARN_WARM) {
+                videoThermalWarned = true;
+                runOnUiThread(() -> {
+                    if (activityResumed && !isFinishing() && !isDestroyed() && videoState.owns(takeId)) {
+                        showMessage("Device is getting warm · consider shorter clips");
+                    }
+                });
+            } else if (action == VideoRecordingCoordinator.ThermalAction.STOP_AND_SAVE && !videoThermalStopping) {
+                videoThermalStopping = true;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && videoState.owns(takeId)
+                            && (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera())) {
+                        stopVideoRecording(true);
+                        showMessage("Recording saved · device too warm");
+                    }
+                });
+            }
+        };
+        try {
+            pm.addThermalStatusListener(listener);
+            videoThermalListener = listener;
+        } catch (Throwable ignored) {
+            videoThermalListener = null;
+        }
+    }
+
+    private void unregisterVideoThermalListener() {
+        Object existing = videoThermalListener;
+        videoThermalListener = null;
+        videoThermalWarned = false;
+        videoThermalStopping = false;
+        if (existing == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        if (pm != null && existing instanceof android.os.PowerManager.OnThermalStatusChangedListener) {
+            try {
+                pm.removeThermalStatusListener((android.os.PowerManager.OnThermalStatusChangedListener) existing);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private void publishVideoSegments(List<File> segments) {
         final VideoSaveJob job=new VideoSaveJob(segments);
         videoSaveJobs.incrementAndGet();
@@ -4171,8 +4245,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 final Uri result;
                 try(MediaOutput output=MediaOutput.allocate(this,name,"video/mp4",Environment.DIRECTORY_MOVIES+"/Lika Lens",true)) {
                     try(InputStream in=new FileInputStream(source);OutputStream out=output.open()) {
-                        byte[] buffer=new byte[64*1024];int count;
-                        while((count=in.read(buffer))!=-1) out.write(buffer,0,count);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            android.os.FileUtils.copy(in, out);
+                        } else {
+                            byte[] buffer=new byte[256*1024];int count;
+                            while((count=in.read(buffer))!=-1) out.write(buffer,0,count);
+                        }
                     }
                     output.publish();result=output.result();
                 }

@@ -963,4 +963,36 @@ public final class VideoRecordingCoordinator {
         }
     }
 
+    static boolean supportsStreamUseCase(long[] availableUseCases, long targetUseCase) {
+        if (availableUseCases == null) return false;
+        for (long useCase : availableUseCases) {
+            if (useCase == targetUseCase) return true;
+        }
+        return false;
+    }
+
+    static boolean coversFullViewport(int rotationDegrees) {
+        return Math.floorMod(rotationDegrees, 180) == 0;
+    }
+
+    enum ThermalAction {
+        NONE,
+        WARN_WARM,
+        STOP_AND_SAVE
+    }
+
+    /**
+     * Maps Android PowerManager thermal status values (SEVERE=3, CRITICAL=4, EMERGENCY=5, SHUTDOWN=6)
+     * to a live recording safety action.
+     */
+    static ThermalAction thermalActionForStatus(int thermalStatus, boolean alreadyWarned) {
+        if (thermalStatus >= 4) { // PowerManager.THERMAL_STATUS_CRITICAL
+            return ThermalAction.STOP_AND_SAVE;
+        }
+        if (thermalStatus >= 3 && !alreadyWarned) { // PowerManager.THERMAL_STATUS_SEVERE
+            return ThermalAction.WARN_WARM;
+        }
+        return ThermalAction.NONE;
+    }
+
 }

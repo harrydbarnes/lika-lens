@@ -132,6 +132,9 @@ final class VideoRotationSurface implements AutoCloseable {
     private boolean hasHeldFrame;
     private boolean sensorTimestampRealtime;
     private boolean holdScheduled;
+    private boolean fullViewportCoverage;
+    private boolean dataspaceDirty = true;
+    private int activeProgram;
     private long minPtsNs;
     private long sourceReadyMonoNs;
     private long lastDrainedSensorNs = Long.MIN_VALUE;
@@ -170,6 +173,7 @@ final class VideoRotationSurface implements AutoCloseable {
         this.lookLut = hdr10 ? null : lookLut;
         this.sensorTimestampRealtime = sensorTimestampRealtime;
         this.acceptingFrames = startAccepting;
+        this.fullViewportCoverage = VideoRecordingCoordinator.coversFullViewport(rotation);
         this.onFailure = onFailure;
         vertices = buffer(VideoRecordingCoordinator.recordingVertices(
                 rotation, width, height, takeOrientation, mirrorHorizontal));
@@ -486,6 +490,8 @@ final class VideoRotationSurface implements AutoCloseable {
             vertices.position(0);
             vertices.put(next);
             vertices.position(0);
+            fullViewportCoverage = VideoRecordingCoordinator.coversFullViewport(degrees);
+            dataspaceDirty = true;
             sensorTimestampRealtime = isRealtime;
             sourceReadyMonoNs = System.nanoTime();
             clock.changeSource();
@@ -541,17 +547,18 @@ final class VideoRotationSurface implements AutoCloseable {
     }
 
     private void bindCameraProgram() {
-        GLES20.glUseProgram(program);
+        if (activeProgram != program) {
+            GLES20.glUseProgram(program);
+            activeProgram = program;
+            if (!hdr10 && lutTextureId != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId);
+            }
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
-        if (hdr10) {
-            if (isFullRangeUniform >= 0) {
-                GLES20.glUniform1i(isFullRangeUniform, inputFullRange);
-            }
-        } else if (lutTextureId != 0) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        if (hdr10 && isFullRangeUniform >= 0) {
+            GLES20.glUniform1i(isFullRangeUniform, inputFullRange);
         }
         vertices.position(0);
         coordinates.position(0);
@@ -564,7 +571,9 @@ final class VideoRotationSurface implements AutoCloseable {
         try {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, heldFbo);
             GLES20.glViewport(0, 0, width, height);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            if (!fullViewportCoverage) {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            }
             bindCameraProgram();
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -579,11 +588,13 @@ final class VideoRotationSurface implements AutoCloseable {
     private void blitHeldFrame() {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         GLES20.glViewport(0, 0, width, height);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        GLES20.glUseProgram(blitProgram);
+        if (activeProgram != blitProgram) {
+            GLES20.glUseProgram(blitProgram);
+            activeProgram = blitProgram;
+            GLES20.glUniform1i(blitHeldUniform, 0);
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, heldTextureId);
-        GLES20.glUniform1i(blitHeldUniform, 0);
         identityVertices.position(0);
         coordinates.position(0);
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, identityVertices);
@@ -637,9 +648,10 @@ final class VideoRotationSurface implements AutoCloseable {
     }
 
     private void updateHdrInputRange() {
-        if (!hdr10 || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || texture == null) return;
+        if (!hdr10 || !dataspaceDirty || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || texture == null) return;
         try {
             inputFullRange = isFullRangeDataSpace(texture.getDataSpace()) ? 1 : 0;
+            dataspaceDirty = false;
         } catch (RuntimeException ignored) {
             // Keep prior range if driver rejects dataspace query on a transient buffer.
         }
@@ -682,7 +694,9 @@ final class VideoRotationSurface implements AutoCloseable {
             VideoRecordingCoordinator.recordingTextureMatrix(textureMatrix, samplingMatrix);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             GLES20.glViewport(0, 0, width, height);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            if (!fullViewportCoverage) {
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            }
             bindCameraProgram();
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             check(EGLExt.eglPresentationTimeANDROID(display, window, pts), "set frame timestamp");

@@ -484,4 +484,33 @@ public class VideoRecordingCoordinatorTest {
             org.junit.Assert.assertEquals(0xff, buf.get(offset + 3) & 0xff);
         }
     }
+
+    @Test
+    public void testStreamUseCaseViewportCoverageAndThermalActions() {
+        assertFalse(VideoRecordingCoordinator.supportsStreamUseCase(null, 3L));
+        assertFalse(VideoRecordingCoordinator.supportsStreamUseCase(new long[]{0L, 1L}, 3L));
+        org.junit.Assert.assertTrue(VideoRecordingCoordinator.supportsStreamUseCase(new long[]{0L, 1L, 3L}, 3L));
+
+        org.junit.Assert.assertTrue(VideoRecordingCoordinator.coversFullViewport(0));
+        org.junit.Assert.assertTrue(VideoRecordingCoordinator.coversFullViewport(180));
+        org.junit.Assert.assertTrue(VideoRecordingCoordinator.coversFullViewport(-180));
+        assertFalse(VideoRecordingCoordinator.coversFullViewport(90));
+        assertFalse(VideoRecordingCoordinator.coversFullViewport(270));
+
+        org.junit.Assert.assertEquals(
+                VideoRecordingCoordinator.ThermalAction.NONE,
+                VideoRecordingCoordinator.thermalActionForStatus(2, false));
+        org.junit.Assert.assertEquals(
+                VideoRecordingCoordinator.ThermalAction.WARN_WARM,
+                VideoRecordingCoordinator.thermalActionForStatus(3, false));
+        org.junit.Assert.assertEquals(
+                VideoRecordingCoordinator.ThermalAction.NONE,
+                VideoRecordingCoordinator.thermalActionForStatus(3, true));
+        org.junit.Assert.assertEquals(
+                VideoRecordingCoordinator.ThermalAction.STOP_AND_SAVE,
+                VideoRecordingCoordinator.thermalActionForStatus(4, false));
+        org.junit.Assert.assertEquals(
+                VideoRecordingCoordinator.ThermalAction.STOP_AND_SAVE,
+                VideoRecordingCoordinator.thermalActionForStatus(5, true));
+    }
 }
