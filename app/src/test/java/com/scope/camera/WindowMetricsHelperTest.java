@@ -96,4 +96,32 @@ public class WindowMetricsHelperTest {
         );
         assertFalse(edgeHole.splitCenteredCutout);
     }
+
+    @Test
+    public void testResolveSplitHeaderOverflow() {
+        // Fits comfortably beside cutout and privacy indicator
+        assertEquals(
+                WindowMetricsHelper.HeaderOverflowAction.NONE,
+                WindowMetricsHelper.resolveSplitHeaderOverflow(320, 120, 360, 130, true, true, true));
+
+        // Right zone overflow shifts secondary pill (loupe or video stabilization) to the wider left zone
+        assertEquals(
+                WindowMetricsHelper.HeaderOverflowAction.SHIFT_SECONDARY_LEFT,
+                WindowMetricsHelper.resolveSplitHeaderOverflow(240, 175, 360, 130, true, true, true));
+
+        // Left zone overflow after shifting compacts the secondary pill
+        assertEquals(
+                WindowMetricsHelper.HeaderOverflowAction.SHIFT_SECONDARY_LEFT_COMPACT,
+                WindowMetricsHelper.resolveSplitHeaderOverflow(390, 80, 360, 130, false, true, true));
+
+        // Still tight after compacting secondary pill -> compacts inactive flash pill
+        assertEquals(
+                WindowMetricsHelper.HeaderOverflowAction.COMPACT_FLASH,
+                WindowMetricsHelper.resolveSplitHeaderOverflow(380, 80, 360, 130, false, false, true));
+
+        // Last resort when nothing else fits -> drop header row below cutout/privacy indicator
+        assertEquals(
+                WindowMetricsHelper.HeaderOverflowAction.DROP_BELOW_CUTOUT,
+                WindowMetricsHelper.resolveSplitHeaderOverflow(380, 80, 360, 130, false, false, false));
+    }
 }

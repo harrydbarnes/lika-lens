@@ -256,4 +256,37 @@ public final class WindowMetricsHelper {
         int rightZone = Math.max(0, (screenWidth - rightPad) - (cutoutRight + clearance));
         return new HeaderCutoutZones(true, leftZone, spacer, rightZone);
     }
+
+    public enum HeaderOverflowAction {
+        NONE,
+        SHIFT_SECONDARY_LEFT,
+        SHIFT_SECONDARY_LEFT_COMPACT,
+        COMPACT_FLASH,
+        DROP_BELOW_CUTOUT
+    }
+
+    /**
+     * Picks the least disruptive fix when split header groups beside a centered cutout
+     * and top-right privacy indicator exceed either zone width.
+     */
+    public static HeaderOverflowAction resolveSplitHeaderOverflow(
+            int leftWidth, int rightWidth,
+            int leftZoneWidth, int rightZoneWidth,
+            boolean secondaryOnOverflowSide,
+            boolean secondaryCanCompact,
+            boolean flashCanCompact) {
+        if (leftWidth <= leftZoneWidth && rightWidth <= rightZoneWidth) {
+            return HeaderOverflowAction.NONE;
+        }
+        if (secondaryOnOverflowSide && rightWidth > rightZoneWidth) {
+            return HeaderOverflowAction.SHIFT_SECONDARY_LEFT;
+        }
+        if (secondaryCanCompact) {
+            return HeaderOverflowAction.SHIFT_SECONDARY_LEFT_COMPACT;
+        }
+        if (flashCanCompact) {
+            return HeaderOverflowAction.COMPACT_FLASH;
+        }
+        return HeaderOverflowAction.DROP_BELOW_CUTOUT;
+    }
 }

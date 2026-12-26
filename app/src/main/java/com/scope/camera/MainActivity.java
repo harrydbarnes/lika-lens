@@ -486,6 +486,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private LinearLayout headerLeftGroup;
     private LinearLayout headerRightGroup;
     private View topSpacer;
+    private int headerScreenWidth;
+    private int headerTopSafe;
+    private int headerLeftPad;
+    private int headerRightPad;
+    private boolean headerLeftHand;
+    private Rect headerCutoutRect;
+    private Rect headerSafeInsets;
+    private WindowMetricsHelper.HeaderCutoutZones headerZones;
+    private boolean headerLoupeCompact;
+    private boolean headerStabCompact;
+    private boolean headerFlashCompact;
     private LinearLayout telemetry;
     private ZoomPresetRow lensRow;
     private FrameLayout modeRow;
@@ -2086,29 +2097,114 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         WindowMetricsHelper.HeaderCutoutZones zones = WindowMetricsHelper.computeHeaderCutoutZones(
                 screenWidth, leftPad, rightPad, topSafe, dp(32), cutoutRect, dp(6), dp(50));
-        loupeToggleButton.setMinimumWidth(dp(50));
+        headerScreenWidth = screenWidth;
+        headerTopSafe = topSafe;
+        headerLeftPad = leftPad;
+        headerRightPad = rightPad;
+        headerLeftHand = leftHand;
+        headerCutoutRect = cutoutRect == null ? null : new Rect(cutoutRect);
+        headerSafeInsets = safeInsets == null ? new Rect() : new Rect(safeInsets);
+        headerZones = zones;
+        fitSplitHeaderToZones(headerLp, false);
+        overlay.addView(header, headerLp);
+    }
+
+    private void fitHeaderIfAttached() {
+        if (header == null || headerZones == null || !headerZones.splitCenteredCutout
+                || header.getParent() == null) {
+            return;
+        }
+        ViewGroup.LayoutParams lp = header.getLayoutParams();
+        if (!(lp instanceof FrameLayout.LayoutParams)) return;
+        fitSplitHeaderToZones((FrameLayout.LayoutParams) lp, true);
+    }
+
+    private void fitSplitHeaderToZones(FrameLayout.LayoutParams headerLp, boolean updateLayoutParams) {
+        if (header == null || headerLeftGroup == null || headerRightGroup == null || headerZones == null) return;
+        headerLoupeCompact = false;
+        headerStabCompact = false;
+        headerFlashCompact = false;
         updateLoupeButtonUi();
-        layoutHeaderButtons(leftHand, zones);
-        if (zones.splitCenteredCutout) {
+        applyVideoStabButtonUi();
+        applyFlashButtonUi();
+        int appliedTop = headerTopSafe;
+        int appliedRightPad = headerRightPad;
+        layoutHeaderButtons(headerLeftHand, headerZones);
+
+        if (headerZones.splitCenteredCutout) {
             int unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-            headerLeftGroup.measure(unspecified, unspecified);
-            headerRightGroup.measure(unspecified, unspecified);
-            // Shift the loupe to the other side of the camera when the privacy
-            // indicator leaves too little room. Keep the row at its original height.
-            if (!leftHand && !videoMode && loupeToggleButton.getVisibility() == View.VISIBLE
-                    && headerRightGroup.getMeasuredWidth() > zones.rightZoneWidth) {
-                headerRightGroup.removeView(loupeToggleButton);
-                addHeaderPill(headerLeftGroup, loupeToggleButton, dp(4));
+            View secondary = !headerLeftHand
+                    ? (videoMode ? videoStabButton : loupeToggleButton)
+                    : (videoMode ? videoFpsButton : aspectButton);
+            for (int attempt = 0; attempt < 5; attempt++) {
                 headerLeftGroup.measure(unspecified, unspecified);
-                if (headerLeftGroup.getMeasuredWidth() > zones.leftZoneWidth) {
-                    // Use the labelled control as a compact icon when space is tight.
-                    setPillIcon(loupeToggleButton, R.drawable.ic_focus_loupe, 15, 0xffe9ede6, 0, "");
-                    loupeToggleButton.setMinimumWidth(dp(36));
+                headerRightGroup.measure(unspecified, unspecified);
+                boolean secondaryOnRight = secondary != null
+                        && secondary.getVisibility() == View.VISIBLE
+                        && secondary.getParent() == headerRightGroup;
+                boolean secondaryCanCompact = videoMode ? !headerStabCompact : !headerLoupeCompact;
+                boolean flashCanCompact = !headerFlashCompact && canCompactFlashPill();
+                WindowMetricsHelper.HeaderOverflowAction action =
+                        WindowMetricsHelper.resolveSplitHeaderOverflow(
+                                headerLeftGroup.getMeasuredWidth(),
+                                headerRightGroup.getMeasuredWidth(),
+                                headerZones.leftZoneWidth,
+                                headerZones.rightZoneWidth,
+                                secondaryOnRight,
+                                secondaryCanCompact,
+                                flashCanCompact);
+                if (action == WindowMetricsHelper.HeaderOverflowAction.NONE) {
+                    break;
+                } else if (action == WindowMetricsHelper.HeaderOverflowAction.SHIFT_SECONDARY_LEFT) {
+                    headerRightGroup.removeView(secondary);
+                    addHeaderPill(headerLeftGroup, secondary, dp(4));
+                } else if (action == WindowMetricsHelper.HeaderOverflowAction.SHIFT_SECONDARY_LEFT_COMPACT) {
+                    if (videoMode) {
+                        headerStabCompact = true;
+                        applyVideoStabButtonUi();
+                    } else {
+                        headerLoupeCompact = true;
+                        updateLoupeButtonUi();
+                    }
+                } else if (action == WindowMetricsHelper.HeaderOverflowAction.COMPACT_FLASH) {
+                    headerFlashCompact = true;
+                    applyFlashButtonUi();
+                } else {
+                    // Last resort: place the header cleanly below the cutout and privacy chip at full width.
+                    headerLoupeCompact = false;
+                    headerStabCompact = false;
+                    headerFlashCompact = false;
+                    updateLoupeButtonUi();
+                    applyVideoStabButtonUi();
+                    applyFlashButtonUi();
+                    int lowerTop = headerCutoutRect == null
+                            ? headerTopSafe
+                            : Math.max(headerTopSafe, headerCutoutRect.bottom + dp(6));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && root != null) {
+                        WindowInsets insets = root.getRootWindowInsets();
+                        Rect privacy = insets == null ? null : insets.getPrivacyIndicatorBounds();
+                        if (privacy != null && !privacy.isEmpty()
+                                && privacy.bottom > lowerTop && privacy.top < lowerTop + dp(32)) {
+                            lowerTop = privacy.bottom + dp(6);
+                        }
+                    }
+                    appliedTop = lowerTop;
+                    appliedRightPad = dp(12) + Math.max(
+                            headerSafeInsets == null ? 0 : headerSafeInsets.right,
+                            privacyRightInset(lowerTop));
+                    layoutHeaderButtons(headerLeftHand, WindowMetricsHelper.computeHeaderCutoutZones(
+                            headerScreenWidth, headerLeftPad, appliedRightPad, lowerTop, dp(32),
+                            headerCutoutRect, dp(6), dp(50)));
+                    break;
                 }
             }
         }
-        header.setPadding(leftPad, 0, rightPad, 0);
-        overlay.addView(header, headerLp);
+        boolean topChanged = headerLp.topMargin != appliedTop;
+        headerLp.topMargin = appliedTop;
+        header.setPadding(headerLeftPad, 0, appliedRightPad, 0);
+        if (updateLayoutParams && topChanged) {
+            header.setLayoutParams(headerLp);
+        }
     }
 
     private void layoutLookRow(boolean leftHand) {
@@ -2805,6 +2901,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             }
         }
         updateManualFocusUi();
+        fitHeaderIfAttached();
         updateContextualStatus();
         boolean activeVideoTake = (recording || switching) && !videoLock.locked();
         if (recordingLockButton != null) recordingLockButton.setVisibility(activeVideoTake ? View.VISIBLE : View.GONE);
@@ -4936,25 +5033,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             String vAsp = AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen");
             videoAspectButton.setText(vAsp.contains("2.39") ? "2.39:1" : "16:9");
         }
-        if (videoStabButton != null) {
-            String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
-            if (stab.startsWith("Locked")) {
-                videoStabButton.setText("🔒 LOCKED");
-                videoStabButton.setTextColor(ACCENT);
-            } else if (stab.startsWith("Active")) {
-                videoStabButton.setText("⚡ ACTIVE");
-                videoStabButton.setTextColor(ACCENT);
-            } else if (stab.startsWith("Optical")) {
-                videoStabButton.setText("OIS ONLY");
-                videoStabButton.setTextColor(0xffe9ede6);
-            } else if (stab.startsWith("Off")) {
-                videoStabButton.setText("STAB OFF");
-                videoStabButton.setTextColor(0xff888888);
-            } else {
-                videoStabButton.setText("OIS+EIS");
-                videoStabButton.setTextColor(0xffe9ede6);
-            }
-        }
+        applyVideoStabButtonUi();
         if (timerButton != null) {
             String timer = AppSettings.get(this, AppSettings.TIMER, "Off");
             String timerLabel = timer.startsWith("3") ? "3s" : timer.startsWith("10") ? "10s" : "";
@@ -4962,15 +5041,60 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             setPillIcon(timerButton, R.drawable.ic_timer, 19, timerColor, 4, timerLabel);
             timerButton.setContentDescription("Self timer: " + timer);
         }
-        if (flashButton != null) {
-            boolean flashAvailable = flashSupported || isFrontCamera();
-            String flash = AppSettings.get(this, AppSettings.FLASH, "Off");
-            if (!isFrontCamera() && "Max".equalsIgnoreCase(flash)) flash = "Auto";
-            String flashLabel = !flashAvailable ? "OFF" : flash.toUpperCase(Locale.US);
-            int flashColor = "Off".equalsIgnoreCase(flash) || !flashAvailable ? 0xffe9ede6 : ACCENT;
-            setPillIcon(flashButton, R.drawable.ic_flash, 16, flashColor, 4, flashLabel);
-            flashButton.setAlpha(flashAvailable ? 1f : .72f);
+        applyFlashButtonUi();
+        fitHeaderIfAttached();
+    }
+
+    private void applyVideoStabButtonUi() {
+        if (videoStabButton == null) return;
+        String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        int padH = dp(headerStabCompact ? 6 : 7);
+        videoStabButton.setPadding(padH, 0, padH, 0);
+        if (stab.startsWith("Locked")) {
+            videoStabButton.setText(headerStabCompact ? "LOCK" : "🔒 LOCKED");
+            videoStabButton.setTextColor(ACCENT);
+        } else if (stab.startsWith("Active")) {
+            videoStabButton.setText(headerStabCompact ? "ACTIVE" : "⚡ ACTIVE");
+            videoStabButton.setTextColor(ACCENT);
+        } else if (stab.startsWith("Optical")) {
+            videoStabButton.setText(headerStabCompact ? "OIS" : "OIS ONLY");
+            videoStabButton.setTextColor(0xffe9ede6);
+        } else if (stab.startsWith("Off")) {
+            videoStabButton.setText(headerStabCompact ? "OFF" : "STAB OFF");
+            videoStabButton.setTextColor(0xff888888);
+        } else {
+            videoStabButton.setText("OIS+EIS");
+            videoStabButton.setTextColor(0xffe9ede6);
         }
+        videoStabButton.setContentDescription("Stabilization: " + stab);
+    }
+
+    private boolean canCompactFlashPill() {
+        boolean flashAvailable = flashSupported || isFrontCamera();
+        String flash = AppSettings.get(this, AppSettings.FLASH, "Off");
+        if (!isFrontCamera() && "Max".equalsIgnoreCase(flash)) flash = "Auto";
+        return !flashAvailable || "Off".equalsIgnoreCase(flash);
+    }
+
+    private void applyFlashButtonUi() {
+        if (flashButton == null) return;
+        boolean flashAvailable = flashSupported || isFrontCamera();
+        String flash = AppSettings.get(this, AppSettings.FLASH, "Off");
+        if (!isFrontCamera() && "Max".equalsIgnoreCase(flash)) flash = "Auto";
+        boolean isOff = !flashAvailable || "Off".equalsIgnoreCase(flash);
+        if (headerFlashCompact && isOff) {
+            flashButton.setMinimumWidth(dp(34));
+            flashButton.setPadding(dp(6), 0, dp(6), 0);
+            setPillIcon(flashButton, R.drawable.ic_flash, 16, 0xff9aa39d, 0, "");
+        } else {
+            flashButton.setMinimumWidth(dp(54));
+            flashButton.setPadding(dp(8), 0, dp(9), 0);
+            String flashLabel = !flashAvailable ? "OFF" : flash.toUpperCase(Locale.US);
+            int flashColor = isOff ? 0xffe9ede6 : ACCENT;
+            setPillIcon(flashButton, R.drawable.ic_flash, 16, flashColor, 4, flashLabel);
+        }
+        flashButton.setContentDescription("Flash: " + (flashAvailable ? flash : "Unavailable"));
+        flashButton.setAlpha(flashAvailable ? 1f : .72f);
     }
 
     private void cycleTimer() {
@@ -8974,6 +9098,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 focusToggleButton.setTextColor(0xffe9ede6);
                 focusToggleButton.setBackground(round(0xd8191e1e, 22, 0x556e7872, dp(1)));
             }
+            fitHeaderIfAttached();
         }
         if (manualFocusPanel != null) {
             manualFocusPanel.setVisibility(mfActive ? View.VISIBLE : View.GONE);
@@ -8999,7 +9124,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean active = manualLoupeActive && !videoMode;
         int tint = active ? BG : 0xffe9ede6;
         loupeToggleButton.setBackground(round(active ? ACCENT : 0xd8191e1e, 22, active ? ACCENT : 0x556e7872, dp(1)));
-        setPillIcon(loupeToggleButton, R.drawable.ic_focus_loupe, 15, tint, 4, "5×");
+        if (headerLoupeCompact) {
+            loupeToggleButton.setMinimumWidth(dp(34));
+            loupeToggleButton.setPadding(dp(6), 0, dp(6), 0);
+            setPillIcon(loupeToggleButton, R.drawable.ic_focus_loupe, 15, tint, 0, "");
+        } else {
+            loupeToggleButton.setMinimumWidth(dp(50));
+            loupeToggleButton.setPadding(dp(8), 0, dp(8), 0);
+            setPillIcon(loupeToggleButton, R.drawable.ic_focus_loupe, 15, tint, 4, "5×");
+        }
     }
 
     private void applyManualFocusToPreview(float diopters, boolean forceSend) {
