@@ -11,15 +11,33 @@ final class ModeTransitionMotion {
     static final long FRAME_MORPH_DURATION_MS = 320L;
     static final long PILL_ENTER_DURATION_MS = 260L;
     static final long TEXT_SWAP_DURATION_MS = 220L;
+    static final long QUICKTAKE_CROSSFADE_DURATION_MS = 220L;
+    static final long QUICKTAKE_REVEAL_TIMEOUT_MS = 700L;
 
     static final float PHOTO_SHUTTER_SCALE = 1.0f;
     static final float VIDEO_IDLE_SHUTTER_SCALE = 0.86f;
     static final float VIDEO_RECORDING_SHUTTER_SCALE = 0.64f;
+    static final float QUICKTAKE_EIS_PUSH_SCALE = 1.08f;
 
     static final float CIRCLE_CORNER_FRACTION = 1.0f;
     static final float RECORDING_SQUARE_CORNER_FRACTION = 0.24f;
 
     private ModeTransitionMotion() {}
+
+    static boolean shouldUseVideoAspect(boolean videoMode, boolean quickTakeMorphActive) {
+        return videoMode || quickTakeMorphActive;
+    }
+
+    static boolean isVideoEisEnabled(String stabilizationPref) {
+        if (stabilizationPref == null) return false;
+        return stabilizationPref.startsWith("Cinema")
+                || stabilizationPref.startsWith("Locked")
+                || stabilizationPref.startsWith("Active");
+    }
+
+    static float quickTakeCrossfadeEndScale(boolean eisEnabled) {
+        return eisEnabled ? QUICKTAKE_EIS_PUSH_SCALE : 1.0f;
+    }
 
     static float clamp01(float t) {
         if (t <= 0f) return 0f;

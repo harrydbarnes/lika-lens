@@ -521,7 +521,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private long lastPreviewMetadataAt;
     private final CameraCaptureSession.CaptureCallback previewMetadataCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureStarted(CameraCaptureSession session, CaptureRequest request, long timestamp, long frameNumber) {
-            if (session == captureSession && pendingPostConfigSessionTicket >= 0L && !pendingNewSessionStarted) {
+            if (session == captureSession
+                    && (pendingPostConfigSessionTicket >= 0L || pendingQuickTakeSessionTicket >= 0L)
+                    && !pendingNewSessionStarted) {
                 pendingNewSessionFirstTimestamp = timestamp;
                 pendingNewSessionStarted = true;
             }
@@ -534,7 +536,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             }
             if (session != captureSession) return;
-            if (pendingPostConfigSessionTicket >= 0L && !pendingNewSessionStarted) {
+            if ((pendingPostConfigSessionTicket >= 0L || pendingQuickTakeSessionTicket >= 0L)
+                    && !pendingNewSessionStarted) {
                 Long ts = result.get(CaptureResult.SENSOR_TIMESTAMP);
                 pendingNewSessionFirstTimestamp = ts != null ? ts : 0L;
                 pendingNewSessionStarted = true;
@@ -703,6 +706,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private boolean wideZoomInFrameReady = false;
     private float wideZoomInTargetScale = 1f;
     private Runnable pendingPostConfigFallback;
+    private volatile boolean quickTakeMorphActive = false;
+    private volatile boolean pendingQuickTakeReveal = false;
+    private volatile float pendingQuickTakeEndScale = 1f;
+    private volatile long pendingQuickTakeSessionTicket = -1L;
+    private Runnable pendingQuickTakeFallback;
     private final AtomicBoolean pendingZoomRequest = new AtomicBoolean(false);
     private final List<ImageReader> retiredReaders = new ArrayList<>();
     private float zoomRowStartX;
@@ -3327,6 +3335,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         cameraUiHandler.removeCallbacks(cameraSwitchReopenFallback);
         if (zoomAnimator != null) { zoomAnimator.cancel(); zoomAnimator = null; }
         clearPendingPostConfigZoom();
+        clearPendingQuickTakeReveal();
         clearLensTransitionOverlay();
         if (textureView != null) {
             textureView.animate().cancel();
@@ -3427,6 +3436,23 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             failVideoStart("Camera is not ready for video.");
             return;
         }
+        if (videoState.isQuickTake() && !videoMode) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                startQuickTakeFrameMorph();
+                cameraHandler.post(() -> prepareVideoRecording(withAudio));
+            } else {
+                runOnUiThread(() -> {
+                    if (!videoState.isPreparing() || isFinishing() || isDestroyed()) return;
+                    startQuickTakeFrameMorph();
+                    if (cameraHandler != null) {
+                        cameraHandler.post(() -> prepareVideoRecording(withAudio));
+                    } else {
+                        failVideoStart("Camera is not ready for video.");
+                    }
+                });
+            }
+            return;
+        }
         cameraHandler.post(() -> prepareVideoRecording(withAudio));
     }
 
@@ -3447,6 +3473,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 videoSize = map == null ? null : chooseVideoSize(map.getOutputSizes(MediaRecorder.class));
             }
             if (videoSize == null) throw new IllegalStateException("No video size is supported");
+            if (!isContinuation && quickTakeMorphActive) {
+                Size videoPreviewSize = map == null ? null : choosePreviewSize(map.getOutputSizes(SurfaceTexture.class));
+                if (videoPreviewSize != null) {
+                    previewSize = videoPreviewSize;
+                }
+            }
 
             String fpsChoice = AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this));
             int requestedFps = VideoRecordingCoordinator.computeTargetFps(fpsChoice);
@@ -3665,6 +3697,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             List<Surface> outputs = Arrays.asList(recordingPreviewSurface, segmentInput);
             final long takeTicket = videoState.takeId();
             final long sessionTicket = sessionEpoch.next();
+            if (!isContinuation && pendingQuickTakeReveal) {
+                armQuickTakeRevealForSession(sessionTicket, texture);
+            }
             final CameraDevice owner = cameraDevice;
             CameraCaptureSession.StateCallback sessionCallback = new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession session) {
@@ -3984,6 +4019,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             publishVideoSegments(toPublish);
         }
         runOnUiThread(() -> {
+            finishQuickTakeFrameMorph(cameraDevice != null && textureView != null && textureView.isAvailable());
             updateVideoModeUi();
             if (!"Video start cancelled.".equals(message)) {
                 showMessage(hadPreviousSegments ? "Camera switch unsupported · saving recorded segments…" : message);
@@ -4052,15 +4088,47 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             playShutterSound(android.media.MediaActionSound.STOP_VIDEO_RECORDING);
             publishVideoSegments(finishedSegments);
         }
-        updateVideoModeUi();
-        if (hasValidVideo) {
-            showMessage(finishedSegments.size() > 1
-                    ? ("Stitching " + finishedSegments.size() + " camera segments & saving video…")
-                    : "Saving video to Movies / Lika Lens…");
+        final boolean canAnimateBack = resumePreview
+                && cameraDevice != null
+                && textureView != null
+                && textureView.isAvailable();
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            finishQuickTakeFrameMorph(canAnimateBack);
+            updateVideoModeUi();
+            if (hasValidVideo) {
+                showMessage(finishedSegments.size() > 1
+                        ? ("Stitching " + finishedSegments.size() + " camera segments & saving video…")
+                        : "Saving video to Movies / Lika Lens…");
+            } else {
+                showMessage("Video was too short to save.");
+            }
+            if (canAnimateBack) ensurePreviewReaderAndCreateSession();
         } else {
-            showMessage("Video was too short to save.");
+            if (!canAnimateBack && quickTakeMorphActive) {
+                quickTakeMorphActive = false;
+                invalidateFramingRectCache();
+            }
+            runOnUiThread(() -> {
+                if (canAnimateBack) {
+                    finishQuickTakeFrameMorph(true);
+                } else {
+                    clearPendingQuickTakeReveal();
+                    clearLensTransitionOverlay();
+                }
+                updateVideoModeUi();
+                if (hasValidVideo) {
+                    showMessage(finishedSegments.size() > 1
+                            ? ("Stitching " + finishedSegments.size() + " camera segments & saving video…")
+                            : "Saving video to Movies / Lika Lens…");
+                } else {
+                    showMessage("Video was too short to save.");
+                }
+                if (canAnimateBack && !isFinishing() && !isDestroyed()
+                        && cameraDevice != null && textureView != null && textureView.isAvailable()) {
+                    ensurePreviewReaderAndCreateSession();
+                }
+            });
         }
-        if (resumePreview && cameraDevice != null && textureView != null && textureView.isAvailable()) ensurePreviewReaderAndCreateSession();
     }
 
     private void releaseMediaRecorder() {
@@ -5240,7 +5308,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private float aspectRatioSetting() {
-        if (videoMode) {
+        if (ModeTransitionMotion.shouldUseVideoAspect(videoMode, quickTakeMorphActive)) {
             String vAspect = AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen");
             if (vAspect.contains("2.39")) return 2.39f;
             return 16f / 9f;
@@ -5293,9 +5361,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             return;
         }
         float ratio = aspectRatioSetting();
+        boolean useVideoAspect = ModeTransitionMotion.shouldUseVideoAspect(videoMode, quickTakeMorphActive);
         boolean edgeToEdge = prefEdgeToEdgeViewfinder;
         if (width == cachedFrameW && height == cachedFrameH
-                && ratio == cachedFrameRatio && videoMode == cachedFrameVideoMode
+                && ratio == cachedFrameRatio && useVideoAspect == cachedFrameVideoMode
                 && edgeToEdge == cachedFrameEdgeToEdge
                 && root != null && root.getRootWindowInsets() != null) {
             out.set(cachedFrameRect);
@@ -5355,7 +5424,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             cachedFrameW = width;
             cachedFrameH = height;
             cachedFrameRatio = ratio;
-            cachedFrameVideoMode = videoMode;
+            cachedFrameVideoMode = useVideoAspect;
             cachedFrameEdgeToEdge = edgeToEdge;
             cachedFrameRect.set(out);
         }
@@ -5485,6 +5554,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 pendingPostConfigSessionTicket = sessionTicket;
             } else {
                 pendingPostConfigSessionTicket = -1L;
+            }
+            if (pendingQuickTakeReveal) {
+                armQuickTakeRevealForSession(sessionTicket, texture);
             }
             final CameraDevice owner = cameraDevice;
             cameraDevice.createCaptureSession(outputs, new CameraCaptureSession.StateCallback() {
@@ -5637,9 +5709,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 || (desiredRaw && rawReader == null)
                 || (!desiredRaw && jpegReader == null);
         useRawForThisCamera = desiredRaw;
-        if (readerMismatch && characteristics != null) {
+        if (characteristics != null) {
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            if (map != null) prepareReader(map);
+            if (map != null) {
+                Size desiredPreview = choosePreviewSize(map.getOutputSizes(SurfaceTexture.class));
+                if (desiredPreview != null) {
+                    previewSize = desiredPreview;
+                }
+                if (readerMismatch) prepareReader(map);
+            }
         }
         createPreviewSession();
     }
@@ -8220,6 +8298,107 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
     }
 
+    private void startQuickTakeFrameMorph() {
+        if (videoMode || quickTakeMorphActive) return;
+        RectF prevFrame = captureCurrentFramingRect();
+        boolean hasSnap = showLensTransitionSnapshot();
+        quickTakeMorphActive = true;
+        invalidateFramingRectCache();
+        if (prevFrame != null) {
+            animateFramingRectTransition(prevFrame);
+        } else if (gridOverlay != null) {
+            gridOverlay.invalidate();
+        }
+        clearPendingQuickTakeReveal();
+        if (hasSnap) {
+            String stabPref = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+            boolean eisEnabled = ModeTransitionMotion.isVideoEisEnabled(stabPref);
+            pendingQuickTakeEndScale = ModeTransitionMotion.quickTakeCrossfadeEndScale(eisEnabled);
+            pendingQuickTakeReveal = true;
+        }
+    }
+
+    private void finishQuickTakeFrameMorph(boolean animateBack) {
+        if (!quickTakeMorphActive) return;
+        if (animateBack) {
+            RectF prevFrame = captureCurrentFramingRect();
+            boolean hasSnap = showLensTransitionSnapshot();
+            quickTakeMorphActive = false;
+            invalidateFramingRectCache();
+            if (prevFrame != null) {
+                animateFramingRectTransition(prevFrame);
+            } else if (gridOverlay != null) {
+                gridOverlay.invalidate();
+            }
+            clearPendingQuickTakeReveal();
+            if (hasSnap) {
+                pendingQuickTakeEndScale = 1f;
+                pendingQuickTakeReveal = true;
+            }
+        } else {
+            quickTakeMorphActive = false;
+            invalidateFramingRectCache();
+            clearPendingQuickTakeReveal();
+            clearLensTransitionOverlay();
+        }
+    }
+
+    private void armQuickTakeRevealForSession(long sessionTicket, SurfaceTexture texture) {
+        if (!pendingQuickTakeReveal) return;
+        pendingQuickTakeSessionTicket = sessionTicket;
+        preReconfigSurfaceTimestamp = texture.getTimestamp();
+        pendingNewSessionStarted = false;
+        pendingNewSessionFirstTimestamp = -1L;
+        Runnable oldFallback = pendingQuickTakeFallback;
+        if (oldFallback != null) {
+            cameraUiHandler.removeCallbacks(oldFallback);
+        }
+        Runnable fallback = () -> triggerPendingQuickTakeReveal(sessionTicket);
+        pendingQuickTakeFallback = fallback;
+        cameraUiHandler.postDelayed(fallback, ModeTransitionMotion.QUICKTAKE_REVEAL_TIMEOUT_MS);
+    }
+
+    private void triggerPendingQuickTakeReveal(long ticket) {
+        if (pendingQuickTakeSessionTicket != ticket || !pendingQuickTakeReveal || !sessionEpoch.owns(ticket)) {
+            return;
+        }
+        final float endScale = pendingQuickTakeEndScale;
+        clearPendingQuickTakeReveal();
+        Runnable reveal = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (textureView != null && textureView.getWidth() > 0 && textureView.getHeight() > 0) {
+                configureTransform(textureView.getWidth(), textureView.getHeight());
+            }
+            if (lensTransitionOverlay != null && lensTransitionOverlay.getVisibility() == View.VISIBLE) {
+                lensTransitionOverlay.animate().cancel();
+                lensTransitionOverlay.animate()
+                        .scaleX(endScale)
+                        .scaleY(endScale)
+                        .alpha(0f)
+                        .setDuration(ModeTransitionMotion.QUICKTAKE_CROSSFADE_DURATION_MS)
+                        .setInterpolator(modeMotionInterpolator)
+                        .withEndAction(this::clearLensTransitionOverlay)
+                        .start();
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            reveal.run();
+        } else {
+            cameraUiHandler.post(reveal);
+        }
+    }
+
+    private void clearPendingQuickTakeReveal() {
+        pendingQuickTakeReveal = false;
+        pendingQuickTakeEndScale = 1f;
+        pendingQuickTakeSessionTicket = -1L;
+        Runnable fallback = pendingQuickTakeFallback;
+        pendingQuickTakeFallback = null;
+        if (fallback != null) {
+            cameraUiHandler.removeCallbacks(fallback);
+        }
+    }
+
     private void triggerPendingPostConfigZoom(CameraCaptureSession session, long ticket) {
         if (pendingPostConfigSessionTicket != ticket || !sessionEpoch.owns(ticket)) {
             return;
@@ -8903,7 +9082,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean previewEis = actionVideo && Build.VERSION.SDK_INT >= 33 && availableEis != null
                 && hasCapability(availableEis, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION);
         boolean wantOis = !stab.startsWith("Off") && !previewEis;
-        boolean wantEis = isVideo && (stab.startsWith("Cinema") || stab.startsWith("Locked") || stab.startsWith("Active"));
+        boolean wantEis = isVideo && ModeTransitionMotion.isVideoEisEnabled(stab);
 
         int[] oisModes = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
         if (oisModes != null) {
@@ -10327,6 +10506,13 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         if (zoomAnimator != null) { zoomAnimator.cancel(); zoomAnimator = null; }
         clearPendingPostConfigZoom();
+        if (!preserveVideoSwitch) {
+            clearPendingQuickTakeReveal();
+            if (quickTakeMorphActive) {
+                quickTakeMorphActive = false;
+                invalidateFramingRectCache();
+            }
+        }
         clearLensTransitionOverlay();
         if (textureView != null) {
             textureView.animate().cancel();
@@ -10390,13 +10576,19 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) {
         long ticket = pendingPostConfigSessionTicket;
-        if (ticket >= 0L && captureSession != null
+        long qtTicket = pendingQuickTakeSessionTicket;
+        if ((ticket >= 0L || qtTicket >= 0L) && captureSession != null
                 && CameraExposureHelper.isNewSessionSurfaceFrame(
                         pendingNewSessionStarted,
                         surface.getTimestamp(),
                         pendingNewSessionFirstTimestamp,
                         preReconfigSurfaceTimestamp)) {
-            triggerPendingPostConfigZoom(captureSession, ticket);
+            if (ticket >= 0L) {
+                triggerPendingPostConfigZoom(captureSession, ticket);
+            }
+            if (qtTicket >= 0L && pendingQuickTakeReveal) {
+                triggerPendingQuickTakeReveal(qtTicket);
+            }
         }
     }
 

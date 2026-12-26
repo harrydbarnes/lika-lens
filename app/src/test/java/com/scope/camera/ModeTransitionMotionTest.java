@@ -69,4 +69,28 @@ public class ModeTransitionMotionTest {
         ModeTransitionMotion.lerpBounds(0f, 100f, 1000f, startBottom, 0f, 100f, 1000f, targetBottom, 1f, out);
         assertEquals(0f, ModeTransitionMotion.frameAnchoredOffsetY(out[3], targetBottom), 1e-4f);
     }
+
+    @Test
+    public void quickTakeMorphAspectAndCrossfadeScaleFollowStabilization() {
+        org.junit.Assert.assertFalse(ModeTransitionMotion.shouldUseVideoAspect(false, false));
+        assertTrue(ModeTransitionMotion.shouldUseVideoAspect(true, false));
+        assertTrue(ModeTransitionMotion.shouldUseVideoAspect(false, true));
+        assertTrue(ModeTransitionMotion.shouldUseVideoAspect(true, true));
+
+        assertTrue(ModeTransitionMotion.isVideoEisEnabled("Cinema OIS + EIS"));
+        assertTrue(ModeTransitionMotion.isVideoEisEnabled("Locked (Tripod)"));
+        assertTrue(ModeTransitionMotion.isVideoEisEnabled("Active (Action run)"));
+        org.junit.Assert.assertFalse(ModeTransitionMotion.isVideoEisEnabled("Optical only (OIS)"));
+        org.junit.Assert.assertFalse(ModeTransitionMotion.isVideoEisEnabled("Off (Gimbal / Manual)"));
+        org.junit.Assert.assertFalse(ModeTransitionMotion.isVideoEisEnabled(null));
+
+        assertEquals(
+                ModeTransitionMotion.QUICKTAKE_EIS_PUSH_SCALE,
+                ModeTransitionMotion.quickTakeCrossfadeEndScale(true),
+                1e-5f);
+        assertEquals(1.0f, ModeTransitionMotion.quickTakeCrossfadeEndScale(false), 1e-5f);
+        assertTrue(ModeTransitionMotion.QUICKTAKE_CROSSFADE_DURATION_MS > 0L);
+        assertTrue(ModeTransitionMotion.QUICKTAKE_REVEAL_TIMEOUT_MS
+                > ModeTransitionMotion.QUICKTAKE_CROSSFADE_DURATION_MS);
+    }
 }
