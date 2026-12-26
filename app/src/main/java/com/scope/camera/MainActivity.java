@@ -8109,7 +8109,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 } catch (CameraAccessException ignored) {
                 }
             }
-            if (!targetHasRaw && (mustRestart || !prevForceJpegForWide)) {
+            if (!targetHasRaw && (mustRestart || !prevForceJpegForWide)
+                    && !AppSettings.getBoolean(this, AppSettings.JPEG_FALLBACK_TOAST_SHOWN, false)) {
+                AppSettings.prefs(this).edit().putBoolean(AppSettings.JPEG_FALLBACK_TOAST_SHOWN, true).apply();
                 showMessage("JPEG fallback on this lens · RAW unavailable here");
             }
         }

@@ -128,6 +128,7 @@ final class AppSettings {
     static final String VISUAL_LEVEL = "visual_level";
     static final String DEFAULT_LENS = "default_lens";
     static final String LAST_CAMERA_ID = "last_camera_id";
+    static final String JPEG_FALLBACK_TOAST_SHOWN = "jpeg_fallback_toast_shown";
     static final String VIDEO_FPS = "video_fps";
     static final String[] VIDEO_FPS_CHOICES = {
             "24 fps (Cinematic)",
