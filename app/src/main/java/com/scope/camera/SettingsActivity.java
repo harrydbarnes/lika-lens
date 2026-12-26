@@ -342,7 +342,7 @@ public class SettingsActivity extends Activity {
                 AppSettings.ASPECT_RATIOS, "4:3");
         addChoice("Default lens", "Camera lens requested on app launch where hardware supports it", AppSettings.DEFAULT_LENS,
                 new String[]{"Auto / Wide 1×", "Ultra-wide .5×", "Telephoto 2×/5×", "Last used"}, "Auto / Wide 1×");
-        addSwitch("Mirror front camera", "Flip front-camera selfies horizontally to match preview", AppSettings.MIRROR_FRONT, true);
+        addSwitch("Mirror front camera", "Flip front-camera photos and videos horizontally to match preview", AppSettings.MIRROR_FRONT, true);
         addChoice("Focus mode", "Autofocus behaviour or manual focus distance", AppSettings.FOCUS_MODE,
                 AppSettings.FOCUS_MODE_CHOICES, AppSettings.FOCUS_CONTINUOUS);
         addSwitch("Shutter sound", "Play capture sound when device ringer mode permits", AppSettings.SHUTTER_SOUND, true);

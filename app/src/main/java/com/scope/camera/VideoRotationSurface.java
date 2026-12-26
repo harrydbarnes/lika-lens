@@ -94,7 +94,7 @@ final class VideoRotationSurface implements AutoCloseable {
 
     private final HandlerThread thread = new HandlerThread("VideoRotation");
     private final Handler handler;
-    private final int width, height;
+    private final int width, height, takeOrientation;
     private final long frameIntervalNs;
     private final boolean hdr10;
     private final PreviewLookLut lookLut;
@@ -140,23 +140,30 @@ final class VideoRotationSurface implements AutoCloseable {
     private final Runnable holdFrameRunnable = this::renderHeldFrame;
 
     VideoRotationSurface(Surface encoder, int width, int height, int rotation, Runnable onFailure) {
-        this(encoder, width, height, rotation, null, 24, false, true, false, onFailure);
+        this(encoder, width, height, rotation, null, 24, false, true, false, 0, false, onFailure);
     }
 
     VideoRotationSurface(Surface encoder, int width, int height, int rotation, PreviewLookLut lookLut, Runnable onFailure) {
-        this(encoder, width, height, rotation, lookLut, 24, false, true, false, onFailure);
+        this(encoder, width, height, rotation, lookLut, 24, false, true, false, 0, false, onFailure);
     }
 
     VideoRotationSurface(Surface encoder, int width, int height, int rotation, PreviewLookLut lookLut,
                          int fps, boolean sensorTimestampRealtime, boolean startAccepting, Runnable onFailure) {
-        this(encoder, width, height, rotation, lookLut, fps, sensorTimestampRealtime, startAccepting, false, onFailure);
+        this(encoder, width, height, rotation, lookLut, fps, sensorTimestampRealtime, startAccepting, false, 0, false, onFailure);
     }
 
     VideoRotationSurface(Surface encoder, int width, int height, int rotation, PreviewLookLut lookLut,
                          int fps, boolean sensorTimestampRealtime, boolean startAccepting,
                          boolean hdr10, Runnable onFailure) {
+        this(encoder, width, height, rotation, lookLut, fps, sensorTimestampRealtime, startAccepting, hdr10, 0, false, onFailure);
+    }
+
+    VideoRotationSurface(Surface encoder, int width, int height, int rotation, PreviewLookLut lookLut,
+                         int fps, boolean sensorTimestampRealtime, boolean startAccepting,
+                         boolean hdr10, int takeOrientation, boolean mirrorHorizontal, Runnable onFailure) {
         this.width = width;
         this.height = height;
+        this.takeOrientation = takeOrientation;
         this.frameIntervalNs = VideoRecordingCoordinator.frameDurationNs(fps);
         this.hdr10 = hdr10;
         // SDR film LUT grading must never run on 10-bit BT.2020 HLG frames.
@@ -164,7 +171,8 @@ final class VideoRotationSurface implements AutoCloseable {
         this.sensorTimestampRealtime = sensorTimestampRealtime;
         this.acceptingFrames = startAccepting;
         this.onFailure = onFailure;
-        vertices = buffer(VideoRecordingCoordinator.recordingVertices(rotation, width, height));
+        vertices = buffer(VideoRecordingCoordinator.recordingVertices(
+                rotation, width, height, takeOrientation, mirrorHorizontal));
         identityVertices = buffer(new float[]{-1, -1, 1, -1, -1, 1, 1, 1});
         coordinates = buffer(new float[]{0, 0, 1, 0, 0, 1, 1, 1});
         thread.start();
@@ -458,7 +466,13 @@ final class VideoRotationSurface implements AutoCloseable {
 
     /** Drains stray buffers, applies the new lens orientation, and arms clock re-anchoring. */
     void prepareNextSource(int degrees, boolean isRealtime) {
-        float[] next = VideoRecordingCoordinator.recordingVertices(degrees, width, height);
+        prepareNextSource(degrees, isRealtime, false);
+    }
+
+    /** Drains stray buffers, applies the new lens orientation and mirroring, and arms clock re-anchoring. */
+    void prepareNextSource(int degrees, boolean isRealtime, boolean mirrorHorizontal) {
+        float[] next = VideoRecordingCoordinator.recordingVertices(
+                degrees, width, height, takeOrientation, mirrorHorizontal);
         runOnGlSync(() -> {
             if (state != State.ACTIVE) return;
             if (texture != null && pendingCameraFrame.getAndSet(false)) {

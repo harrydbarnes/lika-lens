@@ -223,7 +223,7 @@ public final class VideoRecordingCoordinator {
     }
 
     /** Keep the valid crop, but remove Camera2's preview-specific rotation/mirroring.
-     * Recording applies sensor rotation explicitly and does not mirror selfie pixels.
+     * Recording applies explicit sensor rotation and optional selfie mirroring via recordingVertices.
      */
     static void recordingTextureMatrix(float[] source, float[] result) {
         float x = source[12], y = source[13];
@@ -259,6 +259,26 @@ public final class VideoRecordingCoordinator {
             float x = vertices[i], y = vertices[i + 1];
             vertices[i] = (x * cos - y * sin) * scaleX;
             vertices[i + 1] = (x * sin + y * cos) * scaleY;
+        }
+        return vertices;
+    }
+
+    /**
+     * Rotates the quad into the take's encoding coordinates and, when mirrorHorizontal is true,
+     * mirrors along the upright display's horizontal axis (which is encoded Y for 90°/270° takes).
+     */
+    static float[] recordingVertices(int rotation, int width, int height,
+                                     int takeOrientation, boolean mirrorHorizontal) {
+        float[] vertices = recordingVertices(rotation, width, height);
+        if (!mirrorHorizontal) return vertices;
+        int takeDegrees = Math.floorMod(takeOrientation, 360);
+        boolean flipEncodedY = (takeDegrees % 180) != 0;
+        for (int i = 0; i < vertices.length; i += 2) {
+            if (flipEncodedY) {
+                vertices[i + 1] = -vertices[i + 1];
+            } else {
+                vertices[i] = -vertices[i];
+            }
         }
         return vertices;
     }

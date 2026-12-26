@@ -188,6 +188,30 @@ public class VideoRecordingCoordinatorTest {
                 VideoRecordingCoordinator.recordingVertices(90, 1920, 1080), .0001f);
     }
 
+    @Test public void mirrorVerticesFlipDisplayHorizontalAcrossOrientations() {
+        // Unmirrored returns identical vertices.
+        assertArrayEquals(VideoRecordingCoordinator.recordingVertices(0, 1920, 1080),
+                VideoRecordingCoordinator.recordingVertices(0, 1920, 1080, 270, false), .0001f);
+
+        // Landscape takes (0° / 180°): display horizontal maps to encoded X.
+        assertArrayEquals(new float[]{1, -1, -1, -1, 1, 1, -1, 1},
+                VideoRecordingCoordinator.recordingVertices(0, 1920, 1080, 0, true), .0001f);
+        assertArrayEquals(new float[]{-1, 1, 1, 1, -1, -1, 1, -1},
+                VideoRecordingCoordinator.recordingVertices(180, 1920, 1080, 180, true), .0001f);
+
+        // Portrait takes (90° / 270°): display horizontal maps to encoded Y.
+        assertArrayEquals(new float[]{-1, 1, 1, 1, -1, -1, 1, -1},
+                VideoRecordingCoordinator.recordingVertices(0, 1920, 1080, 270, true), .0001f);
+        // Rear (90° take) switched mid-take to selfie (180° pixel rotation) stays upright and mirrored.
+        assertArrayEquals(new float[]{1, -1, -1, -1, 1, 1, -1, 1},
+                VideoRecordingCoordinator.recordingVertices(180, 1920, 1080, 90, true), .0001f);
+
+        // Quarter-turn rotated portrait fit preserves aspect scaling while flipping Y.
+        float x = (1080f / 1920) * (1080f / 1920);
+        assertArrayEquals(new float[]{-x, -1, -x, 1, x, -1, x, 1},
+                VideoRecordingCoordinator.recordingVertices(90, 1920, 1080, 90, true), .0001f);
+    }
+
     @Test
     public void testComputeTargetFps() {
         assertEquals(60, VideoRecordingCoordinator.computeTargetFps("60 fps (Smooth)"));

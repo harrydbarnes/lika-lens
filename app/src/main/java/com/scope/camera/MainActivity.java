@@ -678,6 +678,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private volatile boolean activeTakeUsingHevc = false;
     private volatile boolean activeTakeUsingHdr10 = false;
     private volatile boolean activeTakeFilmLook = false;
+    private volatile boolean activeTakeMirrorFront = false;
     private volatile PreviewLookLut activeTakeVideoLut = null;
     private volatile int activeTakeFps = 24;
     private volatile boolean video180Active = false;
@@ -3535,6 +3536,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 activeTakeUsingHevc = usingHevc;
                 activeTakeUsingHdr10 = wantHdr10;
                 activeTakeFilmLook = isVideoFilmLookEnabledForCapture(wantHdr10);
+                activeTakeMirrorFront = AppSettings.getBoolean(this, AppSettings.MIRROR_FRONT, true);
                 activeTakeVideoLut = activeTakeFilmLook
                         ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
                         : null;
@@ -3602,12 +3604,14 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
                 recordingEncoderSurface = mediaRecorder.getSurface();
                 int pixelRotation = VideoRecordingCoordinator.rotationCorrection(currentCamOrient, orientHint);
+                boolean mirrorSegment = isFrontCamera() && activeTakeMirrorFront;
                 PreviewLookLut segmentLookLut = (activeTakeFilmLook && !wantHdr10) ? activeTakeVideoLut : null;
                 final MediaRecorder segmentRecorder = mediaRecorder;
                 if (!wantHdr10) {
                     videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
                             videoSize.getWidth(), videoSize.getHeight(), pixelRotation, segmentLookLut,
                             activeTakeFps, isSensorTimestampRealtime(characteristics), false, false,
+                            orientHint, mirrorSegment,
                             () -> runOnUiThread(() -> {
                                 if (mediaRecorder != segmentRecorder) return;
                                 if (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) {
@@ -3627,6 +3631,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                             videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
                                     videoSize.getWidth(), videoSize.getHeight(), pixelRotation, null,
                                     activeTakeFps, isSensorTimestampRealtime(characteristics), false, true,
+                                    orientHint, mirrorSegment,
                                     () -> runOnUiThread(() -> {
                                         if (mediaRecorder != segmentRecorder) return;
                                         if (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) {
@@ -3647,7 +3652,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
                 Log.i("LikaLens", "Video orientation camera=" + cameraId + " front=" + isFrontCamera()
                         + " cameraRotation=" + currentCamOrient + " takeRotation=" + orientHint
-                        + " pixelRotation=" + pixelRotation + " hdr10=" + wantHdr10
+                        + " pixelRotation=" + pixelRotation + " mirror=" + mirrorSegment
+                        + " hdr10=" + wantHdr10
                         + " hdrGlBridge=" + (wantHdr10 && videoRotationSurface != null)
                         + " filmLook=" + (segmentLookLut != null) + " fps=" + activeTakeFps);
             }
@@ -3689,7 +3695,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         applyZoom(request);
                         if (isContinuation && videoRotationSurface != null) {
                             int rotation = VideoRecordingCoordinator.rotationCorrection(jpegOrientation(), lockedVideoOrientation);
-                            videoRotationSurface.prepareNextSource(rotation, isSensorTimestampRealtime(characteristics));
+                            boolean mirrorSegment = isFrontCamera() && activeTakeMirrorFront;
+                            videoRotationSurface.prepareNextSource(
+                                    rotation, isSensorTimestampRealtime(characteristics), mirrorSegment);
                         }
                         session.setRepeatingRequest(request.build(), previewMetadataCallback, cameraHandler);
                         if (!isContinuation) {
@@ -3953,6 +3961,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             activeTakeUsingHdr10 = false;
             activeTakeAllowAudioZoom = false;
             activeTakeFilmLook = false;
+            activeTakeMirrorFront = false;
             activeTakeVideoLut = null;
             activeTakeFps = 24;
             hasLockedVideoAnchor = false;
@@ -4024,6 +4033,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             activeTakeUsingHdr10 = false;
             activeTakeAllowAudioZoom = false;
             activeTakeFilmLook = false;
+            activeTakeMirrorFront = false;
             activeTakeVideoLut = null;
             activeTakeFps = 24;
             hasLockedVideoAnchor = false;
