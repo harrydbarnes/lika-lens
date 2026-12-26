@@ -723,6 +723,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private volatile long pendingQuickTakeSessionTicket = -1L;
     private Runnable pendingQuickTakeFallback;
     private final AtomicBoolean pendingZoomRequest = new AtomicBoolean(false);
+    private final AtomicBoolean zoomUpdateDirty = new AtomicBoolean(false);
     private final List<ImageReader> retiredReaders = new ArrayList<>();
     private float zoomRowStartX;
     private float zoomRowStartY;
@@ -1640,6 +1641,18 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(36));
             lp.setMargins(dp(1), 0, dp(1), 0);
             lensRow.addView(lens, lp);
+            lens.setOnTouchListener((v, ev) -> {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    v.animate().cancel();
+                    v.setScaleX(0.94f);
+                    v.setScaleY(0.94f);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    v.animate().cancel();
+                    v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(90L).start();
+                }
+                return false;
+            });
             lens.setOnClickListener(v -> chooseLens(zoom));
         }
 
@@ -8133,7 +8146,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (videoState.isRecordingOrPaused() || videoState.isPreparing() || videoState.isSwitchingCamera()) {
                 clearPendingPostConfigZoom();
                 forceJpegForWide = jpegWide;
-                animateZoomTo(resolvedFactor);
+                animateZoomTo(resolvedFactor, 160L, null, false);
             } else if (isInteractive) {
                 clearPendingPostConfigZoom();
                 forceJpegForWide = jpegWide;
@@ -8142,8 +8155,6 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 // Entering wide (e.g. 1x -> 0.5x): cover textureView with a live-look 1x snapshot,
                 // pre-scale textureView to match 1x FOV behind it, reconfigure to 0.5x immediately,
                 // and cross-fade + zoom out on the exact first 0.5x SurfaceTexture frame.
-                hapticDetent();
-                updateLensButtons(resolvedFactor);
                 final float bridgeFrom = Math.max(0.5f, Math.min(1.25f, requestedZoom));
                 final float bridgeScale = CameraExposureHelper.wideBridgeScale(bridgeFrom, resolvedFactor);
                 boolean hasOverlay = showLensTransitionSnapshot();
@@ -8163,8 +8174,6 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 // Leaving wide (e.g. 0.5x -> 1x): zoom the 0.5x snapshot in at 120fps around the
                 // viewfinder center while reconfiguring to the 1x RAW session in parallel, then
                 // cross-fade smoothly onto the live 1x frame with zero pause or scale snap.
-                hapticDetent();
-                updateLensButtons(resolvedFactor);
                 final float targetScale = CameraExposureHelper.wideBridgeScale(
                         requestedZoom, Math.min(1.0f, resolvedFactor));
                 if (textureView != null && targetScale > 1.01f && textureView.getWidth() > 0 && showLensTransitionSnapshot()) {
@@ -8178,7 +8187,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     lensTransitionOverlay.animate()
                             .scaleX(targetScale)
                             .scaleY(targetScale)
-                            .setDuration(190L)
+                            .setDuration(130L)
                             .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f))
                             .withEndAction(() -> {
                                 wideZoomInAnimFinished = true;
@@ -8206,11 +8215,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 textureView.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(180L)
+                        .setDuration(120L)
                         .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f))
                         .start();
             }
-            animateZoomTo(resolvedFactor);
+            animateZoomTo(resolvedFactor, 160L, null, false);
         }
     }
 
@@ -8630,7 +8639,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 textureView.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(220L)
+                        .setDuration(160L)
                         .setInterpolator(new android.view.animation.PathInterpolator(0.20f, 1.0f, 0.32f, 1.0f))
                         .start();
                 if (lensTransitionOverlay != null && lensTransitionOverlay.getVisibility() == View.VISIBLE) {
@@ -8640,7 +8649,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                             .scaleX(overlayEndScale)
                             .scaleY(overlayEndScale)
                             .alpha(0f)
-                            .setDuration(120L)
+                            .setDuration(90L)
                             .setInterpolator(new android.view.animation.PathInterpolator(0.20f, 1.0f, 0.32f, 1.0f))
                             .withEndAction(this::clearLensTransitionOverlay)
                             .start();
@@ -8655,7 +8664,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 }
             } else if (postZoom > 0f) {
                 clearLensTransitionOverlay();
-                animateZoomTo(postZoom, 260L, null, false);
+                animateZoomTo(postZoom, 160L, null, false);
             }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -8667,23 +8676,33 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void submitRepeatingZoomUpdate() {
         if (cameraHandler == null || previewRequest == null || captureSession == null) return;
+        zoomUpdateDirty.set(true);
         if (!pendingZoomRequest.compareAndSet(false, true)) return;
-        cameraHandler.post(() -> {
-            pendingZoomRequest.set(false);
-            CameraCaptureSession session = captureSession;
-            CaptureRequest.Builder req = previewRequest;
-            if (session == null || req == null) return;
+        cameraHandler.post(this::drainPendingZoomUpdate);
+    }
+
+    private void drainPendingZoomUpdate() {
+        zoomUpdateDirty.set(false);
+        CameraCaptureSession session = captureSession;
+        CaptureRequest.Builder req = previewRequest;
+        if (session != null && req != null) {
             try {
                 applyZoom(req);
                 session.setRepeatingRequest(req.build(), previewMetadataCallback, cameraHandler);
             } catch (CameraAccessException | IllegalStateException e) {
                 Log.w(TAG, "Failed to update zoom request", e);
             }
-        });
+        }
+        pendingZoomRequest.set(false);
+        if (zoomUpdateDirty.get() && cameraHandler != null && captureSession != null && previewRequest != null) {
+            if (pendingZoomRequest.compareAndSet(false, true)) {
+                cameraHandler.post(this::drainPendingZoomUpdate);
+            }
+        }
     }
 
     private void animateZoomTo(float targetZoom) {
-        animateZoomTo(targetZoom, 280L, null, true);
+        animateZoomTo(targetZoom, 160L, null, true);
     }
 
     private void animateZoomTo(float targetZoom, long durationMs, Runnable onComplete, boolean withHaptic) {
@@ -8702,7 +8721,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (onComplete != null) onComplete.run();
             return;
         }
-        zoomAnimator = ValueAnimator.ofFloat(0f, 1f);
+        // Kick off immediately instead of waiting for the first Choreographer frame.
+        requestedZoom = CameraExposureHelper.interpolateZoom(startZoom, targetZoom, 0.25f);
+        submitRepeatingZoomUpdate();
+        zoomAnimator = ValueAnimator.ofFloat(0.25f, 1f);
         zoomAnimator.setDuration(durationMs);
         zoomAnimator.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f));
         final boolean[] cancelled = {false};
@@ -8834,24 +8856,33 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             boolean active = (i == closestIndex);
             button.setAlpha((i == 0 && characteristics != null && !wideAvailable && !active) ? 0.50f : 1.0f);
             if (active) {
-                button.setBackground(round(0xfffed36a, 100, 0, 0));
+                if (indexChanged || button.getBackground() == null) {
+                    button.setBackground(round(0xfffed36a, 100, 0, 0));
+                }
                 button.setTextColor(BG);
+                String activeLabel;
                 if (i == 0 && widePreset.available && Math.abs(factor - widePreset.zoom) < 0.04f) {
-                    button.setText(widePreset.label + "x");
+                    activeLabel = widePreset.label + "x";
                 } else if (i > 0 && minDiff < 0.08f) {
-                    button.setText(((int) zooms[i]) + "x");
+                    activeLabel = ((int) zooms[i]) + "x";
                 } else {
-                    button.setText(CameraExposureHelper.formatZoomLabel(factor, true));
+                    activeLabel = CameraExposureHelper.formatZoomLabel(factor, true);
+                }
+                if (!activeLabel.contentEquals(button.getText())) {
+                    button.setText(activeLabel);
                 }
                 if (indexChanged) {
-                    button.setScaleX(0.92f);
-                    button.setScaleY(0.92f);
-                    button.animate().scaleX(1.0f).scaleY(1.0f).setDuration(180).setInterpolator(new DecelerateInterpolator()).start();
+                    button.animate().cancel();
+                    button.setScaleX(0.94f);
+                    button.setScaleY(0.94f);
+                    button.animate().scaleX(1.0f).scaleY(1.0f).setDuration(110L).setInterpolator(new DecelerateInterpolator()).start();
                 }
             } else {
-                button.setBackground(null);
+                if (button.getBackground() != null) {
+                    button.setBackground(null);
+                }
                 button.setTextColor(0xffffffff);
-                if (i < unselectedLabels.length) {
+                if (i < unselectedLabels.length && !unselectedLabels[i].contentEquals(button.getText())) {
                     button.setText(unselectedLabels[i]);
                 }
                 button.setScaleX(1.0f);
@@ -10325,6 +10356,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             setOrientation(LinearLayout.HORIZONTAL);
             setClipToPadding(false);
             setClipChildren(false);
+        }
+
+        @Override public boolean shouldDelayChildPressedState() {
+            return false;
         }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent event) {
