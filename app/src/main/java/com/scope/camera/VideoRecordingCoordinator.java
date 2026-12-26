@@ -33,28 +33,188 @@ public final class VideoRecordingCoordinator {
 
     private VideoRecordingCoordinator() {}
 
-    // Sensor timestamps can use different epochs on opposite sides of the phone.
-    // Preserve frame cadence within each stream and elapsed speech time at handoff.
+    // Sensor timestamps can use different epochs (CLOCK_BOOTTIME vs CLOCK_MONOTONIC vs arbitrary)
+    // across lenses. Map verified sensor clocks straight to CLOCK_MONOTONIC so onFrameAvailable
+    // jitter and switch latency never shift audio/video sync, and fall back to delta tracking
+    // only when a camera reports an implausible epoch.
     static final class TakeClock {
-        private long last, offset;
+        static final long DEFAULT_MIN_STEP_NS = 1_000_000L; // 1 ms: strictly distinct in µs/ms muxers
+        private static final long MAX_PAST_NS = 1_000_000_000L;
+        private static final long MAX_FUTURE_NS = 5_000_000L;
+        private static final long MAX_HOLD_LAG_NS = 120_000_000L;
+
+        private final long minStepNs;
+        private long lastPtsNs;
+        private long offsetNs;
+        private long lastLatencyNs;
         private boolean started;
         private boolean switched;
+        private boolean hasOffset;
 
-        void changeSource() { switched = true; }
+        TakeClock() {
+            this(DEFAULT_MIN_STEP_NS);
+        }
+
+        TakeClock(long minStepNs) {
+            this.minStepNs = Math.max(1L, minStepNs);
+        }
+
+        void reset() {
+            lastPtsNs = 0L;
+            offsetNs = 0L;
+            lastLatencyNs = 0L;
+            started = false;
+            switched = false;
+            hasOffset = false;
+        }
+
+        void changeSource() {
+            switched = true;
+        }
+
+        long lastTimestampNs() {
+            return started ? lastPtsNs : 0L;
+        }
+
+        long lastLatencyNs() {
+            return lastLatencyNs;
+        }
+
+        /**
+         * Resolves a sensor timestamp into CLOCK_MONOTONIC (System.nanoTime()) when its declared
+         * time base matches the live monotonic/boottime clocks; returns Long.MIN_VALUE otherwise.
+         */
+        static long resolveMonotonicNs(long sensorNs, long nowMonoNs, long nowBootNs, boolean sensorRealtime) {
+            if (sensorNs < 0L) return Long.MIN_VALUE;
+            long refNs = sensorRealtime ? nowBootNs : nowMonoNs;
+            long deltaNs = sensorNs - refNs;
+            if (deltaNs >= -MAX_PAST_NS && deltaNs <= MAX_FUTURE_NS) {
+                long candidate = nowMonoNs + deltaNs;
+                return candidate >= 0L ? candidate : Long.MIN_VALUE;
+            }
+            return Long.MIN_VALUE;
+        }
 
         long next(long sensorNs, long nowNs) {
-            // EGL feeds a MediaRecorder Surface on the monotonic clock. Camera
-            // timestamps can include hours of deep sleep. Use only their deltas.
-            long pts = sensorNs + offset;
-            if (!started || switched || pts <= last || pts > nowNs + 250_000_000L
-                    || pts < nowNs - 250_000_000L) {
-                pts = started ? Math.max(last + 1L, nowNs) : nowNs;
-                offset = pts - sensorNs;
+            return next(sensorNs, nowNs, nowNs, false);
+        }
+
+        long next(long sensorNs, long nowMonoNs, long nowBootNs, boolean sensorRealtime) {
+            long directMonoNs = resolveMonotonicNs(sensorNs, nowMonoNs, nowBootNs, sensorRealtime);
+            long pts;
+            if (directMonoNs != Long.MIN_VALUE) {
+                hasOffset = false;
+                pts = directMonoNs;
+                long latency = nowMonoNs - directMonoNs;
+                if (latency >= 0L && latency <= MAX_HOLD_LAG_NS) {
+                    lastLatencyNs = lastLatencyNs == 0L ? latency : (lastLatencyNs * 3L + latency) / 4L;
+                }
+            } else {
+                long candidate = sensorNs + offsetNs;
+                if (!hasOffset || switched || candidate > nowMonoNs + MAX_FUTURE_NS
+                        || candidate < nowMonoNs - MAX_PAST_NS) {
+                    pts = Math.max(0L, nowMonoNs - lastLatencyNs);
+                    offsetNs = pts - sensorNs;
+                    hasOffset = true;
+                } else {
+                    pts = candidate;
+                }
+            }
+            if (started && pts <= lastPtsNs) {
+                // Keep output timestamps strictly increasing without shifting offsetNs.
+                pts = lastPtsNs + minStepNs;
             }
             started = true;
             switched = false;
-            last = pts;
+            lastPtsNs = pts;
             return pts;
+        }
+
+        /** Produces a steady monotonic timestamp for a repeated held frame during a camera gap. */
+        long nextHold(long nowMonoNs, long frameIntervalNs) {
+            long target = Math.max(0L, nowMonoNs - lastLatencyNs);
+            if (!started) {
+                started = true;
+                lastPtsNs = target;
+                return target;
+            }
+            long interval = Math.max(minStepNs, frameIntervalNs);
+            long minNext = lastPtsNs + minStepNs;
+            long pts = Math.max(minNext, Math.min(target, lastPtsNs + interval));
+            if (target - pts > interval * 2L) {
+                pts = target;
+            }
+            lastPtsNs = pts;
+            return pts;
+        }
+    }
+
+    /**
+     * Smoothly ramps MediaRecorder's preferred microphone field dimension off cameraHandler so
+     * lens switches and rapid zoom animations never block capture sessions or jump the beamformer.
+     */
+    static final class AudioZoomRamp {
+        static final float MAX_STEP = 0.06f;
+        static final float MIN_IPC_DELTA = 0.015f;
+        static final long STEP_INTERVAL_MS = 45L;
+
+        private float current;
+        private float target;
+        private boolean active;
+
+        static float computeMicZoom(float cameraZoom) {
+            if (Float.isNaN(cameraZoom) || Float.isInfinite(cameraZoom)) return 0f;
+            return clamp01((cameraZoom - 1.0f) / 4.0f);
+        }
+
+        private static float clamp01(float value) {
+            return Math.max(0f, Math.min(1f, value));
+        }
+
+        void reset(float initialMicZoom) {
+            float clamped = clamp01(initialMicZoom);
+            current = clamped;
+            target = clamped;
+            active = true;
+        }
+
+        void cancel() {
+            active = false;
+        }
+
+        boolean isActive() {
+            return active;
+        }
+
+        float current() {
+            return current;
+        }
+
+        float target() {
+            return target;
+        }
+
+        /** Updates target zoom and returns true if another ramped IPC step is needed. */
+        boolean setTarget(float nextMicZoom) {
+            target = clamp01(nextMicZoom);
+            return needsStep();
+        }
+
+        boolean needsStep() {
+            return active && Math.abs(target - current) >= MIN_IPC_DELTA;
+        }
+
+        /** Advances toward target by at most MAX_STEP, or returns Float.NaN when settled/cancelled. */
+        float nextStep() {
+            if (!active) return Float.NaN;
+            float delta = target - current;
+            if (Math.abs(delta) < MIN_IPC_DELTA) return Float.NaN;
+            if (Math.abs(delta) <= MAX_STEP) {
+                current = target;
+            } else {
+                current = clamp01(current + Math.copySign(MAX_STEP, delta));
+            }
+            return current;
         }
     }
 
@@ -496,11 +656,22 @@ public final class VideoRecordingCoordinator {
                                                     boolean targetSupportsHdr10,
                                                     int lockedOrientation,
                                                     int targetOrientation) {
+        return checkMidTakeSwitch(targetSupportsVideoSize, activeTakeHdr10, targetSupportsHdr10,
+                lockedOrientation, targetOrientation, false);
+    }
+
+    static SwitchCompatibility checkMidTakeSwitch(boolean targetSupportsVideoSize,
+                                                    boolean activeTakeHdr10,
+                                                    boolean targetSupportsHdr10,
+                                                    int lockedOrientation,
+                                                    int targetOrientation,
+                                                    boolean hdrRotationSupported) {
         if (activeTakeHdr10) {
             if (!targetSupportsHdr10) {
                 return new SwitchCompatibility(false, "Cannot switch mid-take · target lens lacks HLG10 HDR");
             }
-            if (lockedOrientation >= 0 && targetOrientation >= 0 && lockedOrientation != targetOrientation) {
+            if (!hdrRotationSupported && lockedOrientation >= 0 && targetOrientation >= 0
+                    && lockedOrientation != targetOrientation) {
                 return new SwitchCompatibility(false, "Switch front/back before starting a 10-bit HLG HDR take");
             }
         }

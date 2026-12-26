@@ -326,4 +326,89 @@ public class CameraExposureHelperTest {
         assertTrue(CameraExposureHelper.isNewSessionSurfaceFrame(true, 1033L, 50_000_000_000L, 1000L));
     }
 
+    @Test
+    public void facingLensMemoryPreservesLensAndZoomPerFacing() {
+        CameraExposureHelper.FacingLensMemory memory = new CameraExposureHelper.FacingLensMemory();
+        java.util.Set<String> backIds = new java.util.HashSet<>(Arrays.asList("0", "2", "3"));
+        java.util.Set<String> frontIds = new java.util.HashSet<>(Arrays.asList("1"));
+
+        // First flip to selfie defaults to primary front at 1x.
+        CameraExposureHelper.FacingLensState initialFront = memory.recall(true, "1", frontIds);
+        assertEquals("1", initialFront.cameraId);
+        assertEquals(1.0f, initialFront.requestedZoom, 0.0001f);
+        assertFalse(initialFront.forceJpegForWide);
+
+        // Save rear at 0.5x logical wide, flip to selfie, then return to rear -> restores 0.5x.
+        memory.remember(false, "0", 0.5f, 1.0f, true);
+        CameraExposureHelper.FacingLensState restoredBack = memory.recall(false, "0", backIds);
+        assertEquals("0", restoredBack.cameraId);
+        assertEquals(0.5f, restoredBack.requestedZoom, 0.0001f);
+        assertEquals(1.0f, restoredBack.physicalFocalFactor, 0.0001f);
+        assertTrue(restoredBack.forceJpegForWide);
+
+        // Save selfie at 0.9x and rear at physical ultra-wide lens "2" -> each facing keeps its own state.
+        memory.remember(true, "1", 0.9f, 1.0f, true);
+        memory.remember(false, "2", 0.5f, 0.52f, false);
+        CameraExposureHelper.FacingLensState savedFront = memory.recall(true, "1", frontIds);
+        assertEquals(0.9f, savedFront.requestedZoom, 0.0001f);
+        assertTrue(savedFront.forceJpegForWide);
+        CameraExposureHelper.FacingLensState savedBack = memory.recall(false, "0", backIds);
+        assertEquals("2", savedBack.cameraId);
+        assertEquals(0.52f, savedBack.physicalFocalFactor, 0.0001f);
+
+        // Invalid saved camera ID falls back cleanly to the primary camera at 1x.
+        CameraExposureHelper.FacingLensState fallbackBack =
+                memory.recall(false, "0", new java.util.HashSet<>(Arrays.asList("0")));
+        assertEquals("0", fallbackBack.cameraId);
+        assertEquals(1.0f, fallbackBack.requestedZoom, 0.0001f);
+        assertFalse(fallbackBack.forceJpegForWide);
+
+        // Non-finite zoom/focal values sanitize to 1.0f.
+        memory.remember(true, "1", Float.NaN, -1f, false);
+        CameraExposureHelper.FacingLensState sanitized = memory.recall(true, "1", frontIds);
+        assertEquals(1.0f, sanitized.requestedZoom, 0.0001f);
+        assertEquals(1.0f, sanitized.physicalFocalFactor, 0.0001f);
+    }
+
+    @Test
+    public void widePresetAdaptsToActiveFacingAndFormatsLabels() {
+        // Rear ultra-wide at 0.5x
+        CameraExposureHelper.WidePreset rearHalf = CameraExposureHelper.resolveWidePreset(false, 0.5f, true);
+        assertTrue(rearHalf.available);
+        assertEquals(0.5f, rearHalf.zoom, 0.0001f);
+        assertEquals(".5", rearHalf.label);
+
+        // Rear separate physical ultra-wide (logical min ratio 1.0)
+        CameraExposureHelper.WidePreset rearPhysical = CameraExposureHelper.resolveWidePreset(false, 1.0f, true);
+        assertTrue(rearPhysical.available);
+        assertEquals(0.5f, rearPhysical.zoom, 0.0001f);
+        assertEquals(".5", rearPhysical.label);
+
+        // Front camera with 0.7x or 0.88x (~.9x) range adapts label and preset zoom
+        CameraExposureHelper.WidePreset front07 = CameraExposureHelper.resolveWidePreset(true, 0.7f, true);
+        assertTrue(front07.available);
+        assertEquals(0.7f, front07.zoom, 0.0001f);
+        assertEquals(".7", front07.label);
+
+        CameraExposureHelper.WidePreset front09 = CameraExposureHelper.resolveWidePreset(true, 0.88f, true);
+        assertTrue(front09.available);
+        assertEquals(0.88f, front09.zoom, 0.0001f);
+        assertEquals(".9", front09.label);
+
+        // Front camera without < 0.95x wide ratio never inherits rear ultra-wide support
+        CameraExposureHelper.WidePreset frontNone = CameraExposureHelper.resolveWidePreset(true, 1.0f, true);
+        assertFalse(frontNone.available);
+        CameraExposureHelper.WidePreset frontTooClose = CameraExposureHelper.resolveWidePreset(true, 0.96f, true);
+        assertFalse(frontTooClose.available);
+        CameraExposureHelper.WidePreset frontNull = CameraExposureHelper.resolveWidePreset(true, null, true);
+        assertFalse(frontNull.available);
+
+        // Zoom label formatting
+        assertEquals(".5x", CameraExposureHelper.formatZoomLabel(0.5f, true));
+        assertEquals(".9x", CameraExposureHelper.formatZoomLabel(0.88f, true));
+        assertEquals("1x", CameraExposureHelper.formatZoomLabel(1.0f, true));
+        assertEquals("1.4x", CameraExposureHelper.formatZoomLabel(1.42f, true));
+        assertEquals("2x", CameraExposureHelper.formatZoomLabel(2.0f, true));
+    }
+
 }

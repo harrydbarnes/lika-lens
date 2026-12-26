@@ -113,6 +113,9 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -660,6 +663,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private boolean forceJpegForWide;
     private volatile boolean videoHdrSupported = false;
     private volatile boolean audioZoomSupported = false;
+    private final Object audioZoomLock = new Object();
+    private final VideoRecordingCoordinator.AudioZoomRamp audioZoomRamp = new VideoRecordingCoordinator.AudioZoomRamp();
+    private final ScheduledExecutorService audioZoomExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "AudioZoomRamp");
+        t.setDaemon(true);
+        return t;
+    });
+    private MediaRecorder audioZoomRecorder;
+    private ScheduledFuture<?> audioZoomFuture;
+    private boolean audioZoomCancelled = true;
+    private volatile boolean activeTakeAllowAudioZoom = false;
     private volatile boolean unprocessedAudioSupported = false;
     private volatile boolean activeTakeUsingHevc = false;
     private volatile boolean activeTakeUsingHdr10 = false;
@@ -710,6 +724,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private float primaryFocalLength = 1f;
     private float physicalFocalFactor = 1f;
     private volatile float requestedZoom = 1f;
+    private final CameraExposureHelper.FacingLensMemory facingLensMemory = new CameraExposureHelper.FacingLensMemory();
     private long toastUntil;
     private long videoStartedAt;
 
@@ -1202,6 +1217,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             cameraThread = null;
             cameraHandler = null;
         }
+        cancelAudioZoomRamp();
+        audioZoomExecutor.shutdownNow();
         processor.shutdown();
         ioExecutor.shutdown();
         if (mediaActionSound != null) {
@@ -3202,8 +3219,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void toggleVideoPause() {
         if (!videoState.isRecordingOrPaused() || mediaRecorder == null || videoState.isSwitchingCamera()) return;
+        boolean pausing = !videoState.isPaused();
         try {
-            if (!videoState.isPaused()) {
+            if (pausing) {
+                if (videoRotationSurface != null) videoRotationSurface.setPaused(true);
                 mediaRecorder.pause();
                 videoState.togglePause();
                 videoPauseStartedAt = SystemClock.elapsedRealtime();
@@ -3211,12 +3230,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 showMessage("Recording paused");
             } else {
                 mediaRecorder.resume();
+                if (videoRotationSurface != null) videoRotationSurface.setPaused(false);
                 videoState.togglePause();
                 videoStartedAt = SystemClock.elapsedRealtime();
+                kickAudioZoomRamp();
                 showMessage("Recording resumed");
             }
             updateVideoModeUi();
         } catch (RuntimeException e) {
+            if (pausing && videoRotationSurface != null) {
+                videoRotationSurface.setPaused(false);
+            }
             showMessage("Pause is not supported on this encoder.");
         }
     }
@@ -3323,6 +3347,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 // Keep the encoder, audio source and MP4 open across the camera gap.
                 if (videoState.owns(switchTakeId) && videoState.isSwitchingCamera()) {
                     closeSessionOnly();
+                    if (videoRotationSurface != null) {
+                        videoRotationSurface.beginSourceSwitch();
+                    }
                     releaseRecordingPreviewSurface();
                 }
             }
@@ -3428,6 +3455,8 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (isContinuation) {
                 if (mediaRecorder == null || recordingInputSurface == null || !recordingInputSurface.isValid())
                     throw new IllegalStateException("Recording surface lost");
+                if (videoRotationSurface != null && videoRotationSurface.getState() != VideoRotationSurface.State.ACTIVE)
+                    throw new IllegalStateException("Recording renderer lost");
                 // Tap regions and lock coordinates refer to the previous sensor array.
                 currentAfRegions = null;
                 currentAeRegions = null;
@@ -3438,8 +3467,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 currentAeIndex = range != null && step != null && step.floatValue() > 0
                         ? range.clamp(Math.round(currentEvOffset / step.floatValue())) : 0;
                 int rotation = VideoRecordingCoordinator.rotationCorrection(jpegOrientation(), lockedVideoOrientation);
-                if (videoRotationSurface != null) videoRotationSurface.switchSource(rotation);
-                else if (rotation != 0) throw new IllegalStateException("HDR rotation changed");
+                if (videoRotationSurface == null && rotation != 0) throw new IllegalStateException("HDR rotation changed");
             } else {
                 if (videoSize.getHeight() < 2160 && AppSettings.get(this, AppSettings.VIDEO_RESOLUTION,
                         AppSettings.VIDEO_RESOLUTIONS[0]).startsWith("4K")) {
@@ -3511,19 +3539,28 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         ? PreviewLookLut.build(RawDeveloper.Look.fromPreferences(this), previewColourMetadata)
                         : null;
 
+                activeTakeAllowAudioZoom = audioCfg.enabled
+                        && audioCfg.allowAudioZoom
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+                float initialMicZoom = 0f;
                 if (audioCfg.enabled) {
                     mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
                     mediaRecorder.setAudioChannels(audioCfg.channels);
                     mediaRecorder.setAudioSamplingRate(48000);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                            && audioCfg.allowAudioZoom
+                    if (activeTakeAllowAudioZoom
                             && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)) {
                         try {
-                            float micZoom = Math.max(0f, Math.min(1f, (requestedZoom - 1.0f) / 4.0f));
-                            mediaRecorder.setPreferredMicrophoneFieldDimension(micZoom);
+                            initialMicZoom = VideoRecordingCoordinator.AudioZoomRamp.computeMicZoom(requestedZoom);
+                            mediaRecorder.setPreferredMicrophoneFieldDimension(initialMicZoom);
                         } catch (Throwable ignored) {
+                            initialMicZoom = 0f;
                         }
                     }
+                }
+                if (activeTakeAllowAudioZoom) {
+                    resetAudioZoomForRecorder(mediaRecorder, initialMicZoom);
+                } else {
+                    cancelAudioZoomRamp();
                 }
                 mediaRecorder.setVideoSize(videoSize.getWidth(), videoSize.getHeight());
                 mediaRecorder.setVideoFrameRate(activeTakeFps);
@@ -3566,14 +3603,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 recordingEncoderSurface = mediaRecorder.getSurface();
                 int pixelRotation = VideoRecordingCoordinator.rotationCorrection(currentCamOrient, orientHint);
                 PreviewLookLut segmentLookLut = (activeTakeFilmLook && !wantHdr10) ? activeTakeVideoLut : null;
-                Log.i("LikaLens", "Video orientation camera=" + cameraId + " front=" + isFrontCamera()
-                        + " cameraRotation=" + currentCamOrient + " takeRotation=" + orientHint
-                        + " pixelRotation=" + pixelRotation + " hdr10=" + wantHdr10
-                        + " filmLook=" + (segmentLookLut != null) + " fps=" + activeTakeFps);
+                final MediaRecorder segmentRecorder = mediaRecorder;
                 if (!wantHdr10) {
-                    final MediaRecorder segmentRecorder = mediaRecorder;
                     videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
                             videoSize.getWidth(), videoSize.getHeight(), pixelRotation, segmentLookLut,
+                            activeTakeFps, isSensorTimestampRealtime(characteristics), false, false,
                             () -> runOnUiThread(() -> {
                                 if (mediaRecorder != segmentRecorder) return;
                                 if (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) {
@@ -3584,7 +3618,38 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                                 } else failVideoStart("Could not orient this camera for video.");
                             }));
                     recordingInputSurface = videoRotationSurface.inputSurface();
-                } else recordingInputSurface = recordingEncoderSurface;
+                } else {
+                    Size[] surfaceTexSizes = map == null ? null : map.getOutputSizes(SurfaceTexture.class);
+                    boolean hdrSurfaceTexSupported = surfaceTexSizes != null
+                            && Arrays.asList(surfaceTexSizes).contains(videoSize);
+                    if (hdrSurfaceTexSupported) {
+                        try {
+                            videoRotationSurface = new VideoRotationSurface(recordingEncoderSurface,
+                                    videoSize.getWidth(), videoSize.getHeight(), pixelRotation, null,
+                                    activeTakeFps, isSensorTimestampRealtime(characteristics), false, true,
+                                    () -> runOnUiThread(() -> {
+                                        if (mediaRecorder != segmentRecorder) return;
+                                        if (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) {
+                                            stopVideoRecording(true);
+                                            showMessage("HDR video processing failed · recorded footage saved");
+                                        } else failVideoStart("Could not initialize 10-bit HDR video.");
+                                    }));
+                            recordingInputSurface = videoRotationSurface.inputSurface();
+                        } catch (RuntimeException hdrGlFallback) {
+                            Log.w("LikaLens", "10-bit HLG GL bridge unavailable; using direct encoder surface", hdrGlFallback);
+                            videoRotationSurface = null;
+                            recordingInputSurface = recordingEncoderSurface;
+                        }
+                    } else {
+                        videoRotationSurface = null;
+                        recordingInputSurface = recordingEncoderSurface;
+                    }
+                }
+                Log.i("LikaLens", "Video orientation camera=" + cameraId + " front=" + isFrontCamera()
+                        + " cameraRotation=" + currentCamOrient + " takeRotation=" + orientHint
+                        + " pixelRotation=" + pixelRotation + " hdr10=" + wantHdr10
+                        + " hdrGlBridge=" + (wantHdr10 && videoRotationSurface != null)
+                        + " filmLook=" + (segmentLookLut != null) + " fps=" + activeTakeFps);
             }
             closeSessionOnly();
             SurfaceTexture texture = textureView.getSurfaceTexture();
@@ -3622,13 +3687,21 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         setFlash(request, true);
                         applyOpticalSettings(request, true);
                         applyZoom(request);
+                        if (isContinuation && videoRotationSurface != null) {
+                            int rotation = VideoRecordingCoordinator.rotationCorrection(jpegOrientation(), lockedVideoOrientation);
+                            videoRotationSurface.prepareNextSource(rotation, isSensorTimestampRealtime(characteristics));
+                        }
                         session.setRepeatingRequest(request.build(), previewMetadataCallback, cameraHandler);
                         if (!isContinuation) {
                             mediaRecorder.start();
+                            if (videoRotationSurface != null) {
+                                videoRotationSurface.beginRecording(System.nanoTime(), isSensorTimestampRealtime(characteristics));
+                            }
                             videoStartedAt = SystemClock.elapsedRealtime();
                             playShutterSound(android.media.MediaActionSound.START_VIDEO_RECORDING);
                         }
                         videoState.markRecording();
+                        kickAudioZoomRamp();
                         String stabPref = AppSettings.get(MainActivity.this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
                         if (stabPref.startsWith("Locked")) {
                             lockedVideoPitch = smoothPitchAngle;
@@ -3665,6 +3738,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     android.hardware.camera2.params.OutputConfiguration videoOut =
                             new android.hardware.camera2.params.OutputConfiguration(segmentInput);
                     videoOut.setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10);
+                    if (videoRotationSurface == null) {
+                        try {
+                            videoOut.setTimestampBase(android.hardware.camera2.params.OutputConfiguration.TIMESTAMP_BASE_MONOTONIC);
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                    }
                     android.hardware.camera2.params.DynamicRangeProfiles drProfiles =
                             characteristics != null ? characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES) : null;
                     if (drProfiles != null) {
@@ -3700,6 +3779,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             failVideoStart("Video recording could not start.");
         }
         }
+    }
+
+    private static boolean isSensorTimestampRealtime(CameraCharacteristics targetChars) {
+        if (targetChars == null) return false;
+        Integer src = targetChars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+        return src != null && src == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME;
     }
 
     private boolean isHlg10Supported() {
@@ -3748,6 +3833,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private boolean canContinueVideoOnCamera(String targetId) {
+        return canContinueVideoOnCamera(targetId, true);
+    }
+
+    private boolean canContinueVideoOnCamera(String targetId, boolean notifyUser) {
         if (!videoState.isRecordingOrPaused() || cameraManager == null || targetId == null) return true;
         try {
             CameraCharacteristics targetChars = cameraManager.getCameraCharacteristics(targetId);
@@ -3764,25 +3853,26 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     }
                 }
             }
-            if (sizeSupported && !activeTakeUsingHdr10 && targetMap != null) {
+            boolean glBridgeActive = videoRotationSurface != null;
+            if (sizeSupported && (!activeTakeUsingHdr10 || glBridgeActive) && targetMap != null) {
                 Size[] textures = targetMap.getOutputSizes(SurfaceTexture.class);
                 sizeSupported = textures != null && Arrays.asList(textures).contains(videoSize);
             }
             if (sizeSupported && resolveVideoFpsForCamera(targetChars, activeTakeFps, videoSize).effectiveFps != activeTakeFps) {
-                showMessage("Other camera cannot sustain this frame rate · try 30 fps");
+                if (notifyUser) showMessage("Other camera cannot sustain this frame rate · try 30 fps");
                 return false;
             }
             boolean targetHdr10 = isHlg10Supported(targetChars);
             int targetOrient = jpegOrientationForCharacteristics(targetChars);
             VideoRecordingCoordinator.SwitchCompatibility compat = VideoRecordingCoordinator.checkMidTakeSwitch(
-                    sizeSupported, activeTakeUsingHdr10, targetHdr10, lockedVideoOrientation, targetOrient);
+                    sizeSupported, activeTakeUsingHdr10, targetHdr10, lockedVideoOrientation, targetOrient, glBridgeActive);
             if (!compat.allowed) {
-                showMessage(compat.reason);
+                if (notifyUser) showMessage(compat.reason);
                 return false;
             }
             return true;
         } catch (Throwable t) {
-            showMessage("Cannot switch to that camera during active recording.");
+            if (notifyUser) showMessage("Cannot switch to that camera during active recording.");
             return false;
         }
     }
@@ -3861,12 +3951,14 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             videoLock.set(false);
             activeTakeUsingHevc = false;
             activeTakeUsingHdr10 = false;
+            activeTakeAllowAudioZoom = false;
             activeTakeFilmLook = false;
             activeTakeVideoLut = null;
             activeTakeFps = 24;
             hasLockedVideoAnchor = false;
             lockedVideoPitch = 0f;
             lockedVideoRoll = 0f;
+            cancelAudioZoomRamp();
             releaseMediaRecorder();
             releaseRecordingPreviewSurface();
             if (videoTempFile != null) videoTempFile.delete();
@@ -3908,6 +4000,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             File recordedFile = videoTempFile;
             videoTempFile = null;
             closeSessionOnly();
+            cancelAudioZoomRamp();
             if (videoRotationSurface != null) videoRotationSurface.stopRendering();
             if (mediaRecorder != null && shouldStopRecorder) {
                 try {
@@ -3929,6 +4022,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             lockedVideoOrientation = -1;
             activeTakeUsingHevc = false;
             activeTakeUsingHdr10 = false;
+            activeTakeAllowAudioZoom = false;
             activeTakeFilmLook = false;
             activeTakeVideoLut = null;
             activeTakeFps = 24;
@@ -3961,6 +4055,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void releaseMediaRecorder() {
         closeSessionOnly();
+        cancelAudioZoomRamp();
         if (videoRotationSurface != null) {
             videoRotationSurface.close();
             videoRotationSurface = null;
@@ -4938,6 +5033,16 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private boolean computeHasUltraWideSupport(CameraCharacteristics activeChars) {
+        if (activeChars != null) {
+            Integer facing = activeChars.get(CameraCharacteristics.LENS_FACING);
+            if (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Range<Float> range = activeChars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+                    return range != null && range.getLower() < CameraExposureHelper.WIDE_PRESET_MAX_ZOOM;
+                }
+                return false;
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activeChars != null) {
             Range<Float> range = activeChars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
             if (range != null && range.getLower() < CameraExposureHelper.WIDE_ZOOM_THRESHOLD) {
@@ -7532,13 +7637,24 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             return;
         }
         try {
+            if (factor < 1f && videoMode && (videoState.isRecordingOrPaused() || videoState.isPreparing())
+                    && AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS").startsWith("Locked")) {
+                showMessage("Locked stabilization crops in · wide view unavailable");
+                updateLensButtons(requestedZoom);
+                return;
+            }
             Integer facing = characteristics == null ? null : characteristics.get(CameraCharacteristics.LENS_FACING);
             if (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) {
-                float frontWideZoom = factor < 1f ? supportedWideZoom(characteristics, factor) : -1f;
-                if (frontWideZoom > 0f) {
-                    physicalFocalFactor = 1f;
-                    selectCameraForLens(cameraId, frontWideZoom,
-                            CameraExposureHelper.shouldUseJpegForWideZoom(rawSupported, frontWideZoom));
+                if (factor < 1f) {
+                    float frontWideZoom = supportedWideZoom(characteristics, factor);
+                    if (frontWideZoom > 0f && frontWideZoom < CameraExposureHelper.WIDE_PRESET_MAX_ZOOM) {
+                        physicalFocalFactor = 1f;
+                        selectCameraForLens(cameraId, frontWideZoom,
+                                CameraExposureHelper.shouldUseJpegForWideZoom(rawSupported, frontWideZoom));
+                        return;
+                    }
+                    showMessage("This camera does not expose a wider selfie view.");
+                    updateLensButtons(requestedZoom);
                     return;
                 }
                 physicalFocalFactor = 1f;
@@ -8226,19 +8342,23 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             return;
         }
         Integer currentFacing = characteristics.get(CameraCharacteristics.LENS_FACING);
-        int targetFacing = currentFacing != null && currentFacing == CameraCharacteristics.LENS_FACING_FRONT
+        boolean currentIsFront = currentFacing != null && currentFacing == CameraCharacteristics.LENS_FACING_FRONT;
+        int targetFacing = currentIsFront
                 ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
+        boolean targetIsFront = !currentIsFront;
         try {
             String bestId = null;
             long bestArea = -1;
             boolean bestHasRaw = false;
             float bestFocal = 1f;
+            java.util.Set<String> targetIds = new java.util.HashSet<>();
             for (String id : cameraManager.getCameraIdList()) {
                 CameraCharacteristics candidate = cameraManager.getCameraCharacteristics(id);
                 Integer facing = candidate.get(CameraCharacteristics.LENS_FACING);
                 if (facing == null || facing != targetFacing) continue;
                 StreamConfigurationMap map = candidate.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                 if (map == null) continue;
+                targetIds.add(id);
                 boolean hasRaw = isRawCapable(candidate, map);
                 Size[] sizes = hasRaw ? map.getOutputSizes(ImageFormat.RAW_SENSOR) : map.getOutputSizes(ImageFormat.JPEG);
                 long area = maxSizeArea(sizes);
@@ -8254,23 +8374,32 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 showMessage("This device has no camera on the other side.");
                 return;
             }
-            if (videoState.isRecordingOrPaused() && !canContinueVideoOnCamera(bestId)) {
-                return;
-            }
+            CameraExposureHelper.FacingLensState targetState =
+                    facingLensMemory.recall(targetIsFront, bestId, targetIds);
             boolean switchDuringVideo = videoState.isRecordingOrPaused();
-            cameraId = bestId;
-            forceJpegForWide = false;
-            requestedZoom = 1f;
-            physicalFocalFactor = 1f;
-            if (targetFacing == CameraCharacteristics.LENS_FACING_BACK) {
+            if (switchDuringVideo) {
+                boolean isPrimary = targetState.cameraId.equals(bestId);
+                if (!canContinueVideoOnCamera(targetState.cameraId, isPrimary)) {
+                    if (isPrimary) return;
+                    if (!canContinueVideoOnCamera(bestId, true)) return;
+                    targetState = new CameraExposureHelper.FacingLensState(bestId, 1f, 1f, false);
+                    showMessage("Saved lens unsupported for this take · using 1×");
+                }
+            }
+            facingLensMemory.remember(currentIsFront, cameraId, requestedZoom, physicalFocalFactor, forceJpegForWide);
+            cameraId = targetState.cameraId;
+            forceJpegForWide = targetState.forceJpegForWide;
+            requestedZoom = targetState.requestedZoom;
+            physicalFocalFactor = targetState.physicalFocalFactor;
+            if (!targetIsFront) {
                 mainCameraId = bestId;
                 primaryFocalLength = bestFocal;
             }
+            updateLensButtons(requestedZoom);
             if (switchDuringVideo) {
                 beginAsyncVideoCameraSwitch();
                 return;
             }
-            updateLensButtons(1f);
             closeCamera(true);
             openCameraIfReady();
         } catch (CameraAccessException e) {
@@ -8279,8 +8408,17 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void updateLensButtons(float factor) {
-        float[] zooms = new float[]{.5f, 1f, 2f, 5f};
-        String[] unselectedLabels = new String[]{".5", "1", "2", "5"};
+        Float minRatio = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && characteristics != null) {
+            Range<Float> range = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            if (range != null) {
+                minRatio = range.getLower();
+            }
+        }
+        CameraExposureHelper.WidePreset widePreset = CameraExposureHelper.resolveWidePreset(
+                isFrontCamera(), minRatio, hasUltraWideSupport);
+        float[] zooms = new float[]{widePreset.zoom, 1f, 2f, 5f};
+        String[] unselectedLabels = new String[]{widePreset.label, "1", "2", "5"};
         int closestIndex = 0;
         float minDiff = Float.MAX_VALUE;
         for (int i = 0; i < zooms.length; i++) {
@@ -8294,7 +8432,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         if (indexChanged) {
             lastActiveLensIndex = closestIndex;
         }
-        boolean wideAvailable = hasUltraWideSupport || (isFrontCamera() && supportedWideZoom(characteristics, 0.5f) > 0f);
+        boolean lockedWideBlocked = videoMode
+                && (videoState.isRecordingOrPaused() || videoState.isPreparing())
+                && AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS").startsWith("Locked");
+        boolean wideAvailable = widePreset.available && !lockedWideBlocked;
         for (int i = 0; i < lensButtons.size(); i++) {
             TextView button = lensButtons.get(i);
             boolean active = (i == closestIndex);
@@ -8302,11 +8443,12 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             if (active) {
                 button.setBackground(round(0xfffed36a, 100, 0, 0));
                 button.setTextColor(BG);
-                if (minDiff < 0.08f) {
-                    float z = zooms[i];
-                    button.setText(z == 0.5f ? ".5x" : ((int) z) + "x");
+                if (i == 0 && widePreset.available && Math.abs(factor - widePreset.zoom) < 0.04f) {
+                    button.setText(widePreset.label + "x");
+                } else if (i > 0 && minDiff < 0.08f) {
+                    button.setText(((int) zooms[i]) + "x");
                 } else {
-                    button.setText(String.format(Locale.US, "%.1fx", factor));
+                    button.setText(CameraExposureHelper.formatZoomLabel(factor, true));
                 }
                 if (indexChanged) {
                     button.setScaleX(0.92f);
@@ -8389,19 +8531,96 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             applyDigitalCrop(builder, active);
         }
 
-        String audioPref = AppSettings.get(this, AppSettings.VIDEO_AUDIO, "Camcorder · Stereo");
-        if ((videoState.isRecordingOrPaused() || videoState.isPreparing()) && mediaRecorder != null
-                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                && audioZoomSupported
-                && AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false)
-                && !audioPref.startsWith("Unprocessed")
-                && !audioPref.startsWith("Muted")
-                && !audioPref.contains("Speech")
-                && !audioPref.startsWith("Voice")) {
+        updateAudioZoomIfNeeded();
+    }
+
+    private void resetAudioZoomForRecorder(MediaRecorder recorder, float initialMicZoom) {
+        synchronized (audioZoomLock) {
+            if (audioZoomFuture != null) {
+                audioZoomFuture.cancel(false);
+                audioZoomFuture = null;
+            }
+            audioZoomRecorder = recorder;
+            audioZoomCancelled = (recorder == null);
+            audioZoomRamp.reset(initialMicZoom);
+        }
+    }
+
+    private void cancelAudioZoomRamp() {
+        synchronized (audioZoomLock) {
+            audioZoomCancelled = true;
+            audioZoomRecorder = null;
+            audioZoomRamp.cancel();
+            if (audioZoomFuture != null) {
+                audioZoomFuture.cancel(false);
+                audioZoomFuture = null;
+            }
+        }
+    }
+
+    private void updateAudioZoomIfNeeded() {
+        if (!activeTakeAllowAudioZoom || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        boolean enabled = AppSettings.getBoolean(this, AppSettings.AUDIO_ZOOM, false);
+        float targetMicZoom = enabled
+                ? VideoRecordingCoordinator.AudioZoomRamp.computeMicZoom(requestedZoom)
+                : 0f;
+        synchronized (audioZoomLock) {
+            if (audioZoomCancelled || audioZoomRecorder == null) return;
+            if (audioZoomRamp.setTarget(targetMicZoom)
+                    && videoState.isRecordingOrPaused() && !videoState.isPaused()) {
+                scheduleAudioZoomStepLocked();
+            }
+        }
+    }
+
+    private void kickAudioZoomRamp() {
+        if (!activeTakeAllowAudioZoom || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        if (!videoState.isRecordingOrPaused() || videoState.isPaused()) return;
+        synchronized (audioZoomLock) {
+            if (!audioZoomCancelled && audioZoomRecorder != null && audioZoomRamp.needsStep()) {
+                scheduleAudioZoomStepLocked();
+            }
+        }
+    }
+
+    private void scheduleAudioZoomStepLocked() {
+        if (audioZoomCancelled || audioZoomRecorder == null || audioZoomExecutor.isShutdown()
+                || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (audioZoomFuture != null && !audioZoomFuture.isDone()) return;
+        try {
+            audioZoomFuture = audioZoomExecutor.schedule(
+                    this::runAudioZoomStep,
+                    VideoRecordingCoordinator.AudioZoomRamp.STEP_INTERVAL_MS,
+                    TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ignored) {
+            audioZoomFuture = null;
+        }
+    }
+
+    private void runAudioZoomStep() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        synchronized (audioZoomLock) {
+            audioZoomFuture = null;
+            MediaRecorder recorder = audioZoomRecorder;
+            if (audioZoomCancelled || recorder == null || !activeTakeAllowAudioZoom
+                    || isFinishing() || isDestroyed()
+                    || !videoState.isRecordingOrPaused() || videoState.isPaused()) {
+                return;
+            }
+            float next = audioZoomRamp.nextStep();
+            if (Float.isNaN(next)) return;
             try {
-                float micZoom = Math.max(0f, Math.min(1f, (requestedZoom - 1.0f) / 4.0f));
-                mediaRecorder.setPreferredMicrophoneFieldDimension(micZoom);
+                recorder.setPreferredMicrophoneFieldDimension(next);
             } catch (Throwable ignored) {
+                audioZoomCancelled = true;
+                audioZoomRecorder = null;
+                audioZoomRamp.cancel();
+                return;
+            }
+            if (audioZoomRamp.needsStep()) {
+                scheduleAudioZoomStepLocked();
             }
         }
     }

@@ -316,6 +316,44 @@ public final class CameraExposureHelper {
         return Math.max(factor, minZoomRatio);
     }
 
+    static final float WIDE_PRESET_MAX_ZOOM = 0.95f;
+
+    static final class WidePreset {
+        final boolean available;
+        final float zoom;
+        final String label;
+
+        WidePreset(boolean available, float zoom, String label) {
+            this.available = available;
+            this.zoom = zoom;
+            this.label = label;
+        }
+    }
+
+    static String formatZoomLabel(float factor, boolean withSuffix) {
+        float safe = (Float.isFinite(factor) && factor > 0f) ? factor : 1f;
+        int tenths = Math.round(safe * 10f);
+        if (tenths >= 10 && tenths % 10 == 0) {
+            return (tenths / 10) + (withSuffix ? "x" : "");
+        }
+        String num = String.format(Locale.US, "%.1f", tenths / 10f);
+        if (tenths < 10 && num.startsWith("0.")) {
+            num = num.substring(1);
+        }
+        return withSuffix ? (num + "x") : num;
+    }
+
+    static WidePreset resolveWidePreset(boolean isFront, Float minZoomRatio, boolean backHasUltraWide) {
+        if (minZoomRatio != null && Float.isFinite(minZoomRatio) && minZoomRatio < WIDE_PRESET_MAX_ZOOM) {
+            float clamped = Math.max(MIN_ZOOM, minZoomRatio);
+            return new WidePreset(true, clamped, formatZoomLabel(clamped, false));
+        }
+        if (isFront) {
+            return new WidePreset(false, MIN_ZOOM, ".5");
+        }
+        return new WidePreset(backHasUltraWide, MIN_ZOOM, ".5");
+    }
+
     /**
      * Returns a zoom target to animate smoothly in the current session before reconfiguring
      * streams across RAW/wide-JPEG mode boundaries, or -1f to reconfigure immediately.
@@ -414,6 +452,49 @@ public final class CameraExposureHelper {
             }
         }
         return best;
+    }
+
+    static final class FacingLensState {
+        final String cameraId;
+        final float requestedZoom;
+        final float physicalFocalFactor;
+        final boolean forceJpegForWide;
+
+        FacingLensState(String cameraId, float requestedZoom, float physicalFocalFactor, boolean forceJpegForWide) {
+            this.cameraId = cameraId;
+            this.requestedZoom = (Float.isFinite(requestedZoom) && requestedZoom > 0f) ? requestedZoom : 1f;
+            this.physicalFocalFactor = (Float.isFinite(physicalFocalFactor) && physicalFocalFactor > 0f)
+                    ? physicalFocalFactor : 1f;
+            this.forceJpegForWide = forceJpegForWide;
+        }
+    }
+
+    /** Remembers the last active lens and zoom separately for rear and front cameras. */
+    static final class FacingLensMemory {
+        private FacingLensState back;
+        private FacingLensState front;
+
+        void remember(boolean isFront, String cameraId, float requestedZoom,
+                      float physicalFocalFactor, boolean forceJpegForWide) {
+            if (cameraId == null || cameraId.isEmpty()) return;
+            FacingLensState state = new FacingLensState(
+                    cameraId, requestedZoom, physicalFocalFactor, forceJpegForWide);
+            if (isFront) {
+                front = state;
+            } else {
+                back = state;
+            }
+        }
+
+        FacingLensState recall(boolean targetIsFront, String fallbackCameraId,
+                               java.util.Set<String> validIdsForFacing) {
+            FacingLensState saved = targetIsFront ? front : back;
+            if (saved != null && saved.cameraId != null
+                    && (validIdsForFacing == null || validIdsForFacing.contains(saved.cameraId))) {
+                return saved;
+            }
+            return new FacingLensState(fallbackCameraId, 1f, 1f, false);
+        }
     }
 
     static StartupLensChoice resolveStartupLens(List<LensCandidate> candidates, String defaultLens, String lastCameraId) {
