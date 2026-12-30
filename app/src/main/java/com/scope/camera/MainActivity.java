@@ -234,10 +234,10 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private void refreshHotPrefs(SharedPreferences prefs) {
         prefVisualLevel = prefs.getBoolean(AppSettings.VISUAL_LEVEL, true);
         prefHaptics = prefs.getBoolean(AppSettings.HAPTICS, true);
-        prefHorizonSensitivity = prefs.getString(AppSettings.HORIZON_SENSITIVITY, "Normal (±1.0°)");
-        prefHorizonMode = prefs.getString(AppSettings.HORIZON_MODE, "Smart (near level only)");
-        prefStabilization = prefs.getString(AppSettings.STABILIZATION, "Cinema OIS + EIS");
-        prefGridStyle = prefs.getString(AppSettings.GRID_STYLE, "None");
+        prefHorizonSensitivity = prefs.getString(AppSettings.HORIZON_SENSITIVITY, AppSettings.DEFAULT_HORIZON_SENSITIVITY);
+        prefHorizonMode = prefs.getString(AppSettings.HORIZON_MODE, AppSettings.DEFAULT_HORIZON_MODE);
+        prefStabilization = prefs.getString(AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
+        prefGridStyle = prefs.getString(AppSettings.GRID_STYLE, AppSettings.DEFAULT_GRID_STYLE);
         prefHistogram = prefs.getBoolean(AppSettings.HISTOGRAM, false);
         prefHistogramMode = prefs.getString(AppSettings.HISTOGRAM_MODE, "Luminance");
         prefZebra = prefs.getBoolean(AppSettings.ZEBRA, false);
@@ -435,7 +435,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void playShutterSound(int soundType) {
-        boolean userEnabled = AppSettings.getBoolean(this, AppSettings.SHUTTER_SOUND, true);
+        boolean userEnabled = AppSettings.getBoolean(this, AppSettings.SHUTTER_SOUND, AppSettings.DEFAULT_SHUTTER_SOUND);
         AudioManager audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         int ringerMode = audioManager != null ? audioManager.getRingerMode() : AudioManager.RINGER_MODE_NORMAL;
         boolean mandatory = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

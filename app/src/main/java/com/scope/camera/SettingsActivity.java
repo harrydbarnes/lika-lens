@@ -75,7 +75,7 @@ public class SettingsActivity extends Activity {
     private Bitmap currentHeroBitmap;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final JobState heroJob = new JobState();
-    private final JobState releaseNotesJob = new JobState();
+    private final ReleaseNotesDialog releaseNotesDialog = new ReleaseNotesDialog();
     private final java.util.concurrent.ExecutorService heroWorker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "lika-settings-worker");
         t.setDaemon(true);
@@ -90,7 +90,6 @@ public class SettingsActivity extends Activity {
     private volatile boolean heroLoadStarted;
     private boolean hapticsEnabled = true;
     private TextView checkUpdatesDetailView;
-    private Dialog releaseNotesDialog;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -133,11 +132,10 @@ public class SettingsActivity extends Activity {
         TextView reset = pill("RESET", false);
         header.addView(reset, new LinearLayout.LayoutParams(dp(54), dp(32)));
         reset.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Reset settings?")
-                .setMessage("Restore default look and capture settings. Saved photographs are not affected.")
+                .setMessage("Restore default look and capture settings. Saved photographs and custom recipes are not affected.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Reset", (dialog, which) -> {
-                    AppSettings.prefs(this).edit().clear().apply();
-                    AppSettings.migrateIfNeeded(this);
+                    AppSettings.resetToDefaults(this);
                     hapticsEnabled = true;
                     rebuildContent(true);
                 }).show());
@@ -300,7 +298,7 @@ public class SettingsActivity extends Activity {
         finishSection();
 
         addAdvancedSection("looks_advanced", "Advanced tone, colour & grain",
-                "Pivot, tone curve, shadow profile, highlight recovery, grain & output gamut", () -> {
+                "Pivot, tone curve, shadow profile, highlight recovery, grain & noise reduction", () -> {
                     addSlider("Contrast pivot", "Mid-grey fulcrum around which contrast expands or compresses", AppSettings.PIVOT, 0, 100, AppSettings.DEFAULT_PIVOT);
                     addChoice("Tone curve", "Characteristic tonal response curve", AppSettings.TONE_CURVE,
                             AppSettings.TONE_CURVE_CHOICES, "Filmic S-Curve");
@@ -309,7 +307,7 @@ public class SettingsActivity extends Activity {
                     addChoice("Highlight recovery", "Auto adapts to scene clipping; pick a manual override to lock behaviour", AppSettings.HIGHLIGHT_RECOVERY,
                             AppSettings.HIGHLIGHT_RECOVERY_CHOICES, AppSettings.HL_REC_AUTO);
                     addChoice("White balance", "Auto uses each frame's measured sensor white balance", AppSettings.WHITE_BALANCE_MODE,
-                            new String[]{"Auto · as shot", "2800 K · incandescent", "3200 K · tungsten", "4000 K · warm LED", "5000 K · daylight", "5600 K · daylight", "6500 K · overcast", "7500 K · shade"}, "Auto · as shot");
+                            new String[]{AppSettings.DEFAULT_WHITE_BALANCE_MODE, "2800 K · incandescent", "3200 K · tungsten", "4000 K · warm LED", "5000 K · daylight", "5600 K · daylight", "6500 K · overcast", "7500 K · shade"}, AppSettings.DEFAULT_WHITE_BALANCE_MODE);
                     addSlider("Colour intensity", "Saturation balance around neutral grey", AppSettings.SATURATION, 0, 160, AppSettings.DEFAULT_SATURATION);
                     addSlider("Saturated colour roll-off", "Compress highly saturated colours softly without shifting hue", AppSettings.COLOR_ROLLOFF, 0, 100, AppSettings.DEFAULT_COLOR_ROLLOFF);
                     addChoice("Skin tone protection", "Auto follows the selected brain; On or Off overrides even in Easy mode", AppSettings.SKIN_PROTECTION_MODE,
@@ -325,19 +323,13 @@ public class SettingsActivity extends Activity {
                     addSlider("Vignette", "Subtle corner fall-off", AppSettings.VIGNETTE, 0, 100, AppSettings.DEFAULT_VIGNETTE);
                     addSlider("Colour noise reduction", "Reduce chroma speckle in high-ISO captures", AppSettings.COLOR_NR, 0, 100, AppSettings.DEFAULT_COLOR_NR);
                     addSlider("Output sharpening", "Subtle edge crispness applied after demosaicing", AppSettings.SHARPEN, 0, 100, AppSettings.DEFAULT_SHARPEN);
-                    addChoice("Colour space", "Output colour gamut and embedded ICC profile", AppSettings.COLOR_SPACE,
-                            AppSettings.COLOR_SPACE_CHOICES, AppSettings.COLOR_SPACE_SRGB);
-                    addSwitch("Ultra HDR gainmap", "Embed ISO 21496-1 gainmap for highlight headroom on supported HDR displays", AppSettings.ULTRA_HDR, true);
-                    addChoice("Frame border", "Optional film rebate or matte border around exported photos", AppSettings.FRAME_BORDER,
-                            AppSettings.FRAME_BORDER_CHOICES, "None");
-                    addSwitch("Optical lens correction", "Apply camera lens shading map during RAW development", AppSettings.OPTICAL_CORRECTION, true);
                 });
     }
 
     private void populateCameraSettings() {
-        beginSection("STILL CAPTURE & LENS", "Launch behaviour, framing ratio, default lens, focus, and feedback.");
+        beginSection("STILL CAPTURE & LENS", "Launch behaviour, framing ratio, default lens, ergonomics, and feedback.");
         addChoice("App launch mode", "Mode selected when opening Lika Lens", AppSettings.LAUNCH_MODE,
-                AppSettings.LAUNCH_MODES, "Photo (default)");
+                AppSettings.LAUNCH_MODES, AppSettings.DEFAULT_LAUNCH_MODE);
         addChoice("Frame shape", "Aspect ratio for viewfinder framing and processed JPEG; DNG stays full-sensor", AppSettings.ASPECT_RATIO,
                 AppSettings.ASPECT_RATIOS, "4:3");
         addChoice("Default lens", "Camera lens requested on app launch where hardware supports it", AppSettings.DEFAULT_LENS,
@@ -345,18 +337,22 @@ public class SettingsActivity extends Activity {
         addSwitch("Mirror front camera", "Flip front-camera photos and videos horizontally to match preview", AppSettings.MIRROR_FRONT, true);
         addChoice("Focus mode", "Autofocus behaviour or manual focus distance", AppSettings.FOCUS_MODE,
                 AppSettings.FOCUS_MODE_CHOICES, AppSettings.FOCUS_CONTINUOUS);
-        addSwitch("Shutter sound", "Play capture sound when device ringer mode permits", AppSettings.SHUTTER_SOUND, true);
+        addChoice("Left-hand mode", "Shift header controls or swap camera flip and gallery placement",
+                AppSettings.LEFT_HAND_MODE, AppSettings.LEFT_HAND_MODE_CHOICES, AppSettings.LEFT_HAND_OFF);
+        addChoice("Volume key action", "Hardware volume button behaviour inside camera", AppSettings.VOLUME_ROCKER,
+                new String[]{"Shutter", "Zoom", "Volume", "Off"}, "Shutter");
+        addSwitch("Shutter sound", "Play capture sound when device ringer mode permits", AppSettings.SHUTTER_SOUND, AppSettings.DEFAULT_SHUTTER_SOUND);
         addSwitch("Haptic feedback", "Tactile response on shutter, dials, and landmarks", AppSettings.HAPTICS, true);
 
-        beginSection("COMPOSITION & METERING AIDS", "Viewfinder overlays (not baked into saved photographs).");
+        beginSection("COMPOSITION & METERING AIDS", "Viewfinder overlays and alerts (not baked into saved photographs).");
         addSwitch("Edge-to-edge viewfinder", "Expand live preview behind controls for an immersive full-screen viewfinder",
                 AppSettings.EDGE_TO_EDGE_VIEWFINDER, false);
         addChoice("Composition grid", "Framing guide inside the viewfinder", AppSettings.GRID_STYLE,
-                new String[]{"None", "2×2", "3×3", "4×4", "Golden ratio"}, "None");
+                new String[]{AppSettings.DEFAULT_GRID_STYLE, "2×2", "3×3", "4×4", "Golden ratio"}, AppSettings.DEFAULT_GRID_STYLE);
         String currentHorizon = AppSettings.formatHorizonLevel(
                 AppSettings.getBoolean(this, AppSettings.VISUAL_LEVEL, true),
-                AppSettings.get(this, AppSettings.HORIZON_MODE, "Smart (near level only)"),
-                AppSettings.get(this, AppSettings.HORIZON_SENSITIVITY, "Normal (±1.0°)"));
+                AppSettings.get(this, AppSettings.HORIZON_MODE, AppSettings.DEFAULT_HORIZON_MODE),
+                AppSettings.get(this, AppSettings.HORIZON_SENSITIVITY, AppSettings.DEFAULT_HORIZON_SENSITIVITY));
         addProjectedChoice("Visual level & horizon", "Horizon indicator visibility and snap tolerance",
                 AppSettings.HORIZON_LEVEL_CHOICES, currentHorizon, choice -> {
                     android.content.SharedPreferences.Editor ed = AppSettings.prefs(this).edit();
@@ -366,10 +362,11 @@ public class SettingsActivity extends Activity {
         addSwitch("Live tonal histogram", "Real-time tonal graph in the viewfinder corner", AppSettings.HISTOGRAM, false);
         addSwitch("Focus peaking", "Highlight sharp high-contrast edges in gold", AppSettings.FOCUS_PEAKING, false);
         addSwitch("Highlight zebra stripes", "Diagonal warning stripes over near-clipped bright areas", AppSettings.ZEBRA, false);
+        addSwitch("Show dirty lens warning", "Alert if haze or low scene contrast suggests smudged glass", AppSettings.DIRTY_LENS_WARNING, true);
         finishSection();
 
         addAdvancedSection("camera_advanced", "Advanced manual, loupe & hardware controls",
-                "Focus loupe, exposure mode, night mode, gestures, HUD & sensor status", () -> {
+                "Focus loupe, exposure mode, optical correction, night mode, gestures, HUD & sensor status", () -> {
                     String currentLoupe = AppSettings.formatLoupeMode(
                             AppSettings.getBoolean(this, AppSettings.LOUPE_ON_MF_ADJUST, false),
                             AppSettings.getBoolean(this, AppSettings.OPTICAL_LOUPE, false));
@@ -382,7 +379,8 @@ public class SettingsActivity extends Activity {
                     addChoice("Exposure mode", "Auto exposure or manual shutter/ISO (adjusted in the viewfinder HUD)", AppSettings.EXPOSURE_MODE,
                             new String[]{"Auto exposure", "Manual exposure"}, "Auto exposure");
                     addChoice("RAW capture size", "Resolution of RAW captures and editable sensor originals", AppSettings.RAW_SIZE,
-                            new String[]{"Maximum sensor resolution", "12 MP · faster development"}, "12 MP · faster development");
+                            new String[]{"Maximum sensor resolution", AppSettings.DEFAULT_RAW_SIZE}, AppSettings.DEFAULT_RAW_SIZE);
+                    addSwitch("Optical lens correction", "Apply camera lens shading map during RAW development", AppSettings.OPTICAL_CORRECTION, true);
                     addChoice("Astrophotography / Night mode", "Extended exposure for low-light stationary captures", AppSettings.ASTROPHOTOGRAPHY,
                             AppSettings.ASTRO_CHOICES, "Auto (when stationary at night)");
                     addChoice("Anti-banding / flicker", "Match mains frequency to prevent artificial lighting flicker", AppSettings.ANTI_BANDING,
@@ -391,15 +389,12 @@ public class SettingsActivity extends Activity {
                             new String[]{"AF + AE Metering", "AF Only (Continuous AE)", "AE Only (Continuous AF)"}, "AF + AE Metering");
                     addChoice("Histogram display style", "Luminance curve, RGB parade, or compact bar", AppSettings.HISTOGRAM_MODE,
                             new String[]{"Luminance", "RGB Parade", "Compact"}, "Luminance");
-                    addSwitch("Show dirty lens warning", "Alert if haze or low scene contrast suggests smudged glass", AppSettings.DIRTY_LENS_WARNING, true);
                     addSwitch("Timer countdown light", "Pulse rear flash LED during self-timer countdown", AppSettings.TIMER_LIGHT, true);
                     addSwitch("Palm gesture timer", "Start a 3-second countdown when an open palm is detected", AppSettings.PALM_TIMER, false);
                     addChoice("Long press gesture", "Action when pressing and holding on the viewfinder", AppSettings.VIEWFINDER_LONG_PRESS,
                             new String[]{"AE / AF lock", "Lock exposure only (AE-L)", "Reset exposure bias", "None"}, "AE / AF lock");
                     addChoice("Double tap gesture", "Action when double-tapping the viewfinder", AppSettings.VIEWFINDER_DOUBLE_TAP,
                             new String[]{"Toggle 1× / 2× zoom", "Reset exposure bias", "None"}, "Toggle 1× / 2× zoom");
-                    addChoice("Volume key action", "Hardware volume button behaviour inside camera", AppSettings.VOLUME_ROCKER,
-                            new String[]{"Shutter", "Zoom", "Volume", "Off"}, "Shutter");
                     addSwitch("Shutter ocular wink", "Brief blackout pulse on shutter release", AppSettings.SHUTTER_WINK, true);
                     addSwitch("Exposure telemetry HUD", "Display live shutter, ISO, and white balance readout in viewfinder", AppSettings.SHOW_TELEMETRY, false);
                     addSwitch("Remaining shots counter", "Show estimated remaining shots inside the telemetry HUD", AppSettings.FRAME_COUNTER, true);
@@ -414,13 +409,21 @@ public class SettingsActivity extends Activity {
 
     private void populateVideoSettings() {
         boolean hdrEnabled = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
-        beginSection("VIDEO RECORDING & SHUTTER", "Frame cadence, codec, HDR, shutter angle, and stabilization.");
+        final String everydayFps = AppSettings.defaultVideoFps(this);
+        String curFps = AppSettings.get(this, AppSettings.VIDEO_FPS, everydayFps);
+        String curShutter = AppSettings.get(this, AppSettings.VIDEO_SHUTTER_MODE, AppSettings.VIDEO_SHUTTER_AUTO);
+        String curStab = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
+        String currentPreset = AppSettings.formatVideoRecordingPreset(curFps, curShutter, curStab, everydayFps);
+
+        beginSection("VIDEO RECORDING", "Preset, resolution, frame rate, framing, stabilization, and film look.");
         addProjectedChoice("Recording preset", "Applies frame rate, shutter and stabilisation. Fine-tune below.",
-                new String[]{"Everyday · 30 fps", "Cinematic · 24 fps", "Action · 60 fps"}, "Choose", option -> {
+                AppSettings.videoRecordingPresetChoices(everydayFps), currentPreset, option -> {
                     boolean action = option.startsWith("Action");
                     boolean cinema = option.startsWith("Cinematic");
+                    String targetFps = action ? AppSettings.VIDEO_FPS_CHOICES[3]
+                            : cinema ? AppSettings.VIDEO_FPS_CHOICES[0] : everydayFps;
                     AppSettings.prefs(this).edit()
-                            .putString(AppSettings.VIDEO_FPS, AppSettings.VIDEO_FPS_CHOICES[action ? 3 : cinema ? 0 : 2])
+                            .putString(AppSettings.VIDEO_FPS, targetFps)
                             .putString(AppSettings.VIDEO_SHUTTER_MODE, cinema ? AppSettings.VIDEO_SHUTTER_180 : AppSettings.VIDEO_SHUTTER_AUTO)
                             .putString(AppSettings.STABILIZATION, AppSettings.STABILIZATION_CHOICES[action ? 2 : 0])
                             .apply();
@@ -429,22 +432,24 @@ public class SettingsActivity extends Activity {
         addChoice("Resolution", "1080p is best for switching lenses. 4K falls back to Full HD if unavailable or the phone is hot.",
                 AppSettings.VIDEO_RESOLUTION, AppSettings.VIDEO_RESOLUTIONS, AppSettings.VIDEO_RESOLUTIONS[0]);
         addChoice("Video frame rate", "Try 25 fps under UK lighting. Actual rate depends on the lens.", AppSettings.VIDEO_FPS,
-                AppSettings.VIDEO_FPS_CHOICES, AppSettings.defaultVideoFps(this));
+                AppSettings.VIDEO_FPS_CHOICES, everydayFps);
         addChoice("Video framing", "Viewfinder framing guide. The video retains the full frame.", AppSettings.VIDEO_ASPECT,
                 new String[]{"16:9 Widescreen", "2.39:1 Cinemascope"}, "16:9 Widescreen");
-        addChoice("Video bitrate", "Base rate at 1080p up to 30 fps. Increases for 4K, higher frame rates and HDR.", AppSettings.VIDEO_BITRATE,
-                AppSettings.VIDEO_BITRATE_CHOICES, "High · 24 Mbps");
+        addChoice("Stabilization", "Optical and electronic stabilization during recording", AppSettings.STABILIZATION,
+                AppSettings.STABILIZATION_CHOICES, AppSettings.DEFAULT_STABILIZATION);
+        addSwitch("Bake film look into SDR video", "Applies active film brain and LUT to recorded SDR video and preview (bypassed in 10-bit HLG HDR)", AppSettings.VIDEO_FILM_LOOK, false);
+
+        beginSection("ENCODING & EXPOSURE", "Codec, 10-bit HDR, bitrate, and shutter angle.");
         addChoice("Video codec",
                 hdrEnabled ? "HEVC (H.265) is required while 10-bit HLG HDR is active"
                         : "H.264 for broad compatibility or HEVC for efficient compression and 10-bit HDR",
                 AppSettings.VIDEO_CODEC,
-                new String[]{"H.264 · Universal", "HEVC (H.265) · High Efficiency"}, "H.264 · Universal");
+                AppSettings.VIDEO_CODEC_CHOICES, AppSettings.DEFAULT_VIDEO_CODEC);
         addSwitch("10-bit HLG HDR video", "Record 10-bit HLG HDR where the sensor supports HLG10; selects HEVC automatically", AppSettings.VIDEO_HDR, false);
-        addSwitch("Bake film look into SDR video", "Applies active film brain and LUT to recorded SDR video and preview (bypassed in 10-bit HLG HDR)", AppSettings.VIDEO_FILM_LOOK, false);
+        addChoice("Video bitrate", "Base rate at 1080p up to 30 fps. Increases for 4K, higher frame rates and HDR.", AppSettings.VIDEO_BITRATE,
+                AppSettings.VIDEO_BITRATE_CHOICES, AppSettings.DEFAULT_VIDEO_BITRATE);
         addChoice("Video shutter", "Auto exposure preserves full HDR dynamic range; 180° locks shutter to half the frame interval (e.g. 1/48 s at 24 fps) with Auto ISO",
                 AppSettings.VIDEO_SHUTTER_MODE, AppSettings.VIDEO_SHUTTER_MODES, AppSettings.VIDEO_SHUTTER_AUTO);
-        addChoice("Stabilization", "Optical and electronic stabilization during recording", AppSettings.STABILIZATION,
-                AppSettings.STABILIZATION_CHOICES, "Cinema OIS + EIS");
 
         beginSection("VIDEO AUDIO", "Microphone tuning for video recording.");
         addChoice("Audio source", "Natural stereo camcorder capture, voice focus, raw mic, or muted", AppSettings.VIDEO_AUDIO,
@@ -478,9 +483,14 @@ public class SettingsActivity extends Activity {
 
     private void populateGeneralSettings() {
         final String archiveLimit = AppSettings.get(this, AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_2GB);
-        beginSection("PHOTO OUTPUT & EDITABLE ORIGINALS", "Gallery exports and app-private sensor originals for re-editing.");
+        beginSection("PHOTO OUTPUT & EDITABLE ORIGINALS", "Gallery exports, colour gamut, HDR, borders, and app-private sensor originals.");
         addChoice("Photo output", "Gallery receives JPEGs (with private RAW edit cache); \"DNG original only\" saves to Pictures/Lika Lens/RAW (open in Photos/RAW apps)",
                 AppSettings.PHOTO_OUTPUT, AppSettings.PHOTO_OUTPUT_CHOICES, AppSettings.PHOTO_OUTPUT_JPEG_ONLY);
+        addChoice("Colour space", "Output colour gamut and embedded ICC profile", AppSettings.COLOR_SPACE,
+                AppSettings.COLOR_SPACE_CHOICES, AppSettings.COLOR_SPACE_SRGB);
+        addSwitch("Ultra HDR gainmap", "Embed ISO 21496-1 gainmap for highlight headroom on supported HDR displays", AppSettings.ULTRA_HDR, true);
+        addChoice("Frame border", "Optional film rebate or matte border around exported photos", AppSettings.FRAME_BORDER,
+                AppSettings.FRAME_BORDER_CHOICES, "None");
         addChoice("Editable originals limit", "Older unpinned originals are removed when full; JPEGs remain. Originals are removed if the app is uninstalled.",
                 AppSettings.EDITABLE_ARCHIVE_LIMIT, AppSettings.EDITABLE_ARCHIVE_LIMIT_CHOICES, AppSettings.EDITABLE_ARCHIVE_2GB);
         final TextView archiveDetailView = addInfoWithDetail("Editable originals cache",
@@ -497,10 +507,8 @@ public class SettingsActivity extends Activity {
             });
         });
 
-        beginSection("FILES, METADATA & ERGONOMICS", "Naming, folder layout, JPEG encoding, GPS, and handedness.");
+        beginSection("FILES & METADATA", "Naming, folder layout, JPEG encoding, and GPS.");
         addSwitch("Save location (GPS)", "Embed GPS coordinates in exported JPEG, DNG, and video files when permitted", AppSettings.LOCATION, false);
-        addChoice("Left-hand mode", "Shift header controls or swap camera flip and gallery placement",
-                AppSettings.LEFT_HAND_MODE, AppSettings.LEFT_HAND_MODE_CHOICES, AppSettings.LEFT_HAND_OFF);
         addChoice("File naming pattern", "Format for exported file names", AppSettings.FILE_NAMING,
                 new String[]{"Prefix + Timestamp", "Film Look + Timestamp", "Roll counter (e.g. ROLL_0001)"}, "Prefix + Timestamp");
         addChoice("File name prefix", "Prefix used for captured file names", AppSettings.FILE_PREFIX,
@@ -590,234 +598,8 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    private static String formatReleaseDate(String isoTimestamp) {
-        if (isoTimestamp == null || isoTimestamp.length() < 10) return "";
-        return isoTimestamp.substring(0, 10);
-    }
-
-    private static String normalizeTag(String tag) {
-        if (tag == null) return "";
-        String t = tag.trim().toLowerCase(Locale.US);
-        return t.startsWith("v") ? t.substring(1) : t;
-    }
-
     private void showRecentReleaseNotesDialog() {
-        if (hapticsEnabled) {
-            getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        }
-        if (releaseNotesDialog != null && releaseNotesDialog.isShowing()) {
-            try { releaseNotesDialog.dismiss(); } catch (Exception ignored) {}
-        }
-
-        FrameLayout scrim = new FrameLayout(this);
-        LinearLayout sheet = new LinearLayout(this);
-        Dialog dialog = UiKit.createModalCardDialog(this, scrim, sheet, 460, 0.94f);
-        scrim.setBackgroundColor(0x88000000);
-        releaseNotesDialog = dialog;
-        dialog.setOnDismissListener(d -> {
-            releaseNotesJob.cancel();
-            if (releaseNotesDialog == dialog) {
-                releaseNotesDialog = null;
-            }
-        });
-
-        TextView header = text("RECENT RELEASE NOTES", 12, ACCENT, true);
-        header.setLetterSpacing(.14f);
-        sheet.addView(header);
-
-        String installedVer = AppUpdateManager.getAppVersionName(this);
-        int installedCode = AppUpdateManager.getAppVersionCode(this);
-        TextView installedSubtitle = text("Installed: Lika Lens v" + installedVer + " (Build " + installedCode + ")",
-                8.5f, 0xff8d9892, false);
-        installedSubtitle.setPadding(0, dp(4), 0, dp(10));
-        sheet.addView(installedSubtitle);
-
-        // Filter bar: ALL / BETA / STABLE
-        LinearLayout filterBar = new LinearLayout(this);
-        filterBar.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams filterBarLp = new LinearLayout.LayoutParams(-1, -2);
-        filterBarLp.bottomMargin = dp(10);
-        sheet.addView(filterBar, filterBarLp);
-
-        TextView statusView = text("Loading recent releases from GitHub…", 8.5f, 0xff9aa59f, false);
-        statusView.setPadding(0, 0, 0, dp(6));
-        sheet.addView(statusView);
-
-        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        LinearLayout.LayoutParams spinnerLp = new LinearLayout.LayoutParams(-1, dp(6));
-        spinnerLp.bottomMargin = dp(8);
-        sheet.addView(spinner, spinnerLp);
-
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setVerticalScrollBarEnabled(true);
-        LinearLayout listContainer = new LinearLayout(this);
-        listContainer.setOrientation(LinearLayout.VERTICAL);
-        scrollView.addView(listContainer, new FrameLayout.LayoutParams(-1, -2));
-
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        int listHeight = Math.max(dp(260), Math.min(dp(460), Math.round(screenH * 0.54f)));
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, listHeight);
-        scrollLp.bottomMargin = dp(14);
-        sheet.addView(scrollView, scrollLp);
-
-        TextView closeBtn = pill("CLOSE", false);
-        closeBtn.setGravity(Gravity.CENTER);
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
-        sheet.addView(closeBtn, new LinearLayout.LayoutParams(-1, dp(38)));
-        dialog.show();
-
-        final String[] selectedFilter = {"ALL"};
-        @SuppressWarnings("unchecked")
-        final List<AppUpdateManager.UpdateInfo>[] loadedHolder = new List[]{null};
-        final boolean[] offlineHolder = {false};
-
-        Runnable renderList = new Runnable() {
-            @Override
-            public void run() {
-                filterBar.removeAllViews();
-                String[] filters = {"ALL", "BETA", "STABLE"};
-                for (int i = 0; i < filters.length; i++) {
-                    final String filter = filters[i];
-                    TextView chip = pill(filter, filter.equals(selectedFilter[0]));
-                    chip.setGravity(Gravity.CENTER);
-                    LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
-                    if (i > 0) chipLp.leftMargin = dp(6);
-                    filterBar.addView(chip, chipLp);
-                    chip.setOnClickListener(v -> {
-                        if (hapticsEnabled) {
-                            chip.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                        }
-                        selectedFilter[0] = filter;
-                        this.run();
-                    });
-                }
-
-                listContainer.removeAllViews();
-                List<AppUpdateManager.UpdateInfo> all = loadedHolder[0];
-                if (all == null) return;
-
-                String normalizedInstalled = normalizeTag(installedVer);
-                int shownCount = 0;
-                for (AppUpdateManager.UpdateInfo rel : all) {
-                    if ("BETA".equals(selectedFilter[0]) && !rel.isBeta) continue;
-                    if ("STABLE".equals(selectedFilter[0]) && rel.isBeta) continue;
-                    shownCount++;
-
-                    boolean isInstalled = normalizeTag(rel.tagName).equals(normalizedInstalled);
-                    boolean isNewer = AppUpdateManager.isNewerVersion(rel.tagName, installedVer, installedCode);
-
-                    LinearLayout card = new LinearLayout(SettingsActivity.this);
-                    card.setOrientation(LinearLayout.VERTICAL);
-                    card.setBackground(round(0xff14191a, 12, isInstalled ? ACCENT : 0xff262e30, dp(1)));
-                    card.setPadding(dp(12), dp(10), dp(12), dp(10));
-
-                    LinearLayout topRow = new LinearLayout(SettingsActivity.this);
-                    topRow.setOrientation(LinearLayout.HORIZONTAL);
-                    topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-                    TextView tagView = text(rel.tagName, 10.5f, 0xfff0f2eb, true);
-                    topRow.addView(tagView, new LinearLayout.LayoutParams(-2, -2));
-
-                    TextView channelBadge = text(rel.isBeta ? "BETA" : "STABLE", 7.5f,
-                            rel.isBeta ? 0xffdfb56f : 0xff9ec7ad, true);
-                    channelBadge.setBackground(round(rel.isBeta ? 0x26dfb56f : 0x269ec7ad, 6,
-                            rel.isBeta ? 0x55dfb56f : 0x559ec7ad, dp(1)));
-                    channelBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
-                    LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(-2, -2);
-                    cbLp.leftMargin = dp(6);
-                    topRow.addView(channelBadge, cbLp);
-
-                    if (isInstalled || isNewer) {
-                        TextView stateBadge = text(isInstalled ? "INSTALLED" : "NEW", 7.5f,
-                                isInstalled ? 0xff0b0d0e : ACCENT, true);
-                        stateBadge.setBackground(round(isInstalled ? ACCENT : 0x26d7b574, 6,
-                                isInstalled ? ACCENT : 0x88d7b574, dp(1)));
-                        stateBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
-                        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(-2, -2);
-                        sbLp.leftMargin = dp(6);
-                        topRow.addView(stateBadge, sbLp);
-                    }
-
-                    View spacer = new View(SettingsActivity.this);
-                    topRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-                    String dateStr = formatReleaseDate(rel.publishedAt);
-                    if (!dateStr.isEmpty()) {
-                        TextView dateView = text(dateStr, 8, 0xff89948e, false);
-                        topRow.addView(dateView);
-                    }
-                    card.addView(topRow);
-
-                    if (rel.title != null && !rel.title.trim().isEmpty()
-                            && !normalizeTag(rel.title).equals(normalizeTag(rel.tagName))) {
-                        TextView titleView = text(rel.title.trim(), 9.5f, 0xffd7b574, true);
-                        titleView.setPadding(0, dp(5), 0, 0);
-                        card.addView(titleView);
-                    }
-
-                    TextView notesView = text(AppUpdateManager.formatReleaseNotes(rel.changelog).toString(),
-                            9.5f, 0xffd8ded7, false);
-                    notesView.setLineSpacing(dp(3), 1.2f);
-                    notesView.setPadding(0, dp(6), 0, 0);
-                    card.addView(notesView);
-
-                    if (isNewer && rel.apkDownloadUrl != null && !rel.apkDownloadUrl.isEmpty()) {
-                        TextView installChip = pill("INSTALL " + rel.tagName, true);
-                        installChip.setGravity(Gravity.CENTER);
-                        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(-2, dp(30));
-                        icLp.gravity = Gravity.END;
-                        icLp.topMargin = dp(8);
-                        card.addView(installChip, icLp);
-                        installChip.setOnClickListener(v -> {
-                            dialog.dismiss();
-                            AppUpdateManager.showUpdateDialog(SettingsActivity.this, rel);
-                        });
-                    }
-
-                    LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
-                    cardLp.bottomMargin = dp(8);
-                    listContainer.addView(card, cardLp);
-                }
-
-                if (shownCount == 0) {
-                    TextView empty = text("No " + selectedFilter[0].toLowerCase(Locale.US)
-                                    + " releases in the recent feed.",
-                            9.5f, 0xff8d9892, false);
-                    empty.setPadding(dp(8), dp(18), dp(8), dp(18));
-                    empty.setGravity(Gravity.CENTER);
-                    listContainer.addView(empty, new LinearLayout.LayoutParams(-1, -2));
-                }
-
-                statusView.setText((offlineHolder[0] ? "Cached offline · " : "")
-                        + "Showing " + shownCount + (shownCount == 1 ? " release" : " releases"));
-            }
-        };
-        renderList.run();
-
-        final long ticket = releaseNotesJob.begin(JobState.Phase.LOADING);
-        AppUpdateManager.fetchRecentReleases(this, 15, new AppUpdateManager.RecentReleasesCallback() {
-            @Override
-            public void onLoaded(List<AppUpdateManager.UpdateInfo> releases, boolean offlineFallback) {
-                if (!releaseNotesJob.accepts(ticket) || isFinishing() || isDestroyed() || !dialog.isShowing()) return;
-                releaseNotesJob.move(ticket, JobState.Phase.READY);
-                spinner.setVisibility(View.GONE);
-                loadedHolder[0] = releases;
-                offlineHolder[0] = offlineFallback;
-                renderList.run();
-                scrollView.post(() -> scrollView.scrollTo(0, 0));
-            }
-
-            @Override
-            public void onError(String message) {
-                if (!releaseNotesJob.accepts(ticket) || isFinishing() || isDestroyed() || !dialog.isShowing()) return;
-                releaseNotesJob.move(ticket, JobState.Phase.FAILED);
-                spinner.setVisibility(View.GONE);
-                statusView.setText("Could not load release notes: " + message);
-                statusView.setTextColor(0xffe07b6b);
-            }
-        });
+        releaseNotesDialog.show(this, hapticsEnabled);
     }
 
     private void beginSection(String title, String subtitle) {
@@ -2359,11 +2141,7 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onDestroy() {
         heroJob.close();
-        releaseNotesJob.close();
-        if (releaseNotesDialog != null && releaseNotesDialog.isShowing()) {
-            try { releaseNotesDialog.dismiss(); } catch (Exception ignored) {}
-        }
-        releaseNotesDialog = null;
+        releaseNotesDialog.close();
         checkUpdatesDetailView = null;
         mainHandler.removeCallbacksAndMessages(null);
         heroWorker.shutdown();

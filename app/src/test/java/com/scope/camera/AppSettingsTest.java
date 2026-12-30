@@ -276,4 +276,43 @@ public class AppSettingsTest {
         assertEquals(AppSettings.HORIZON_LEVEL_ALWAYS_PRECISE,
                 AppSettings.formatHorizonLevel(true, "Always visible", "Precise (±0.5°)"));
     }
+
+    @Test
+    public void testVideoRecordingPresetFormattingAndPalEveryday() {
+        assertEquals("Everyday · 25 fps",
+                AppSettings.formatVideoRecordingPreset("25 fps (PAL)", AppSettings.VIDEO_SHUTTER_AUTO,
+                        AppSettings.DEFAULT_STABILIZATION, "25 fps (PAL)"));
+        assertEquals("Everyday · 30 fps",
+                AppSettings.formatVideoRecordingPreset("30 fps", AppSettings.VIDEO_SHUTTER_AUTO,
+                        AppSettings.DEFAULT_STABILIZATION, "30 fps"));
+        assertEquals("Cinematic · 24 fps",
+                AppSettings.formatVideoRecordingPreset("24 fps (Cinematic)", AppSettings.VIDEO_SHUTTER_180,
+                        AppSettings.DEFAULT_STABILIZATION, "25 fps (PAL)"));
+        assertEquals("Action · 60 fps",
+                AppSettings.formatVideoRecordingPreset("60 fps", AppSettings.VIDEO_SHUTTER_AUTO,
+                        AppSettings.STABILIZATION_CHOICES[2], "30 fps"));
+        assertEquals("Custom",
+                AppSettings.formatVideoRecordingPreset("24 fps (Cinematic)", AppSettings.VIDEO_SHUTTER_AUTO,
+                        AppSettings.DEFAULT_STABILIZATION, "30 fps"));
+        assertEquals("Everyday · 25 fps", AppSettings.videoRecordingPresetChoices("25 fps (PAL)")[0]);
+        assertEquals("Everyday · 30 fps", AppSettings.videoRecordingPresetChoices("30 fps")[0]);
+    }
+
+    @Test
+    public void testResetPreservesCapabilitiesRecipesAndUpdateCache() {
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.RAW_SUPPORTED));
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.VIDEO_HDR_SUPPORTED));
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.RECIPE_1_NAME));
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.RECIPE_3_DATA));
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.JPEG_FALLBACK_TOAST_SHOWN));
+        assertTrue(AppSettings.shouldPreserveOnReset(AppSettings.UPDATE_CACHE_JSON_STABLE));
+
+        assertFalse(AppSettings.shouldPreserveOnReset(AppSettings.BRAIN));
+        assertFalse(AppSettings.shouldPreserveOnReset(AppSettings.SHUTTER_SOUND));
+        assertFalse(AppSettings.shouldPreserveOnReset(AppSettings.VIDEO_FPS));
+        assertFalse(AppSettings.shouldPreserveOnReset(null));
+
+        assertFalse(AppSettings.DEFAULT_SHUTTER_SOUND);
+        assertEquals("None", AppSettings.DEFAULT_GRID_STYLE);
+    }
 }

@@ -485,6 +485,23 @@ final class AppSettings {
     static final int DEFAULT_COLOR_NR = 15;
     static final int DEFAULT_VIGNETTE = 10;
 
+    // Centralised non-numeric defaults
+    static final boolean DEFAULT_SHUTTER_SOUND = false;
+    static final String DEFAULT_GRID_STYLE = "None";
+    static final String DEFAULT_LAUNCH_MODE = "Photo (default)";
+    static final String DEFAULT_RAW_SIZE = "12 MP · faster development";
+    static final String DEFAULT_HORIZON_MODE = "Smart (near level only)";
+    static final String DEFAULT_HORIZON_SENSITIVITY = "Normal (±1.0°)";
+    static final String DEFAULT_WHITE_BALANCE_MODE = "Auto · as shot";
+    static final String DEFAULT_STABILIZATION = "Cinema OIS + EIS";
+    static final String DEFAULT_VIDEO_BITRATE = "High · 24 Mbps";
+    static final String DEFAULT_VIDEO_CODEC = "H.264 · Universal";
+    static final String VIDEO_CODEC_HEVC = "HEVC (H.265) · High Efficiency";
+    static final String[] VIDEO_CODEC_CHOICES = {
+            DEFAULT_VIDEO_CODEC,
+            VIDEO_CODEC_HEVC
+    };
+
     private AppSettings() {}
 
     static SharedPreferences prefs(Context context) {
@@ -505,8 +522,77 @@ final class AppSettings {
     }
 
     static String defaultVideoFps(Context context) {
-        java.util.Locale locale = context.getResources().getConfiguration().locale;
+        android.os.LocaleList locales = context.getResources().getConfiguration().getLocales();
+        java.util.Locale locale = locales.isEmpty() ? null : locales.get(0);
         return regionalVideoFps(locale == null ? null : locale.getCountry());
+    }
+
+    static String everydayVideoPresetLabel(String everydayFps) {
+        return everydayFps != null && everydayFps.startsWith("25")
+                ? "Everyday · 25 fps"
+                : "Everyday · 30 fps";
+    }
+
+    static String[] videoRecordingPresetChoices(String everydayFps) {
+        return new String[]{
+                everydayVideoPresetLabel(everydayFps),
+                "Cinematic · 24 fps",
+                "Action · 60 fps"
+        };
+    }
+
+    static String formatVideoRecordingPreset(String fps, String shutterMode, String stabilization, String everydayFps) {
+        if (VIDEO_FPS_CHOICES[3].equals(fps)
+                && VIDEO_SHUTTER_AUTO.equals(shutterMode)
+                && STABILIZATION_CHOICES[2].equals(stabilization)) {
+            return "Action · 60 fps";
+        }
+        if (VIDEO_FPS_CHOICES[0].equals(fps)
+                && VIDEO_SHUTTER_180.equals(shutterMode)
+                && STABILIZATION_CHOICES[0].equals(stabilization)) {
+            return "Cinematic · 24 fps";
+        }
+        if (everydayFps != null && everydayFps.equals(fps)
+                && VIDEO_SHUTTER_AUTO.equals(shutterMode)
+                && STABILIZATION_CHOICES[0].equals(stabilization)) {
+            return everydayVideoPresetLabel(everydayFps);
+        }
+        return "Custom";
+    }
+
+    static boolean shouldPreserveOnReset(String key) {
+        if (key == null) return false;
+        return RAW_SUPPORTED.equals(key)
+                || MANUAL_SUPPORTED.equals(key)
+                || MANUAL_FOCUS_SUPPORTED.equals(key)
+                || VIDEO_HDR_SUPPORTED.equals(key)
+                || AUDIO_ZOOM_SUPPORTED.equals(key)
+                || JPEG_FALLBACK_TOAST_SHOWN.equals(key)
+                || RECIPE_1_NAME.equals(key)
+                || RECIPE_1_DATA.equals(key)
+                || RECIPE_2_NAME.equals(key)
+                || RECIPE_2_DATA.equals(key)
+                || RECIPE_3_NAME.equals(key)
+                || RECIPE_3_DATA.equals(key)
+                || LAST_UPDATE_CHECK_TIME.equals(key)
+                || UPDATE_CACHE_ETAG_BETA.equals(key)
+                || UPDATE_CACHE_JSON_BETA.equals(key)
+                || UPDATE_CACHE_ETAG_STABLE.equals(key)
+                || UPDATE_CACHE_JSON_STABLE.equals(key)
+                || UPDATE_CACHED_AVAILABLE_TAG.equals(key)
+                || UPDATE_CACHED_AVAILABLE_CHANNEL.equals(key);
+    }
+
+    static void resetToDefaults(Context context) {
+        SharedPreferences p = prefs(context);
+        SharedPreferences.Editor ed = p.edit();
+        for (String key : p.getAll().keySet()) {
+            if (!shouldPreserveOnReset(key)) {
+                ed.remove(key);
+            }
+        }
+        ed.apply();
+        migrateIfNeeded(context);
     }
 
     static String get(Context context, String key, String fallback) {
