@@ -206,9 +206,9 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private volatile boolean prefVisualLevel = true;
     private volatile boolean prefHaptics = true;
-    private volatile String prefHorizonSensitivity = "Normal (±1.0°)";
-    private volatile String prefHorizonMode = "Smart (near level only)";
-    private volatile String prefStabilization = "Cinema OIS + EIS";
+    private volatile String prefHorizonSensitivity = AppSettings.DEFAULT_HORIZON_SENSITIVITY;
+    private volatile String prefHorizonMode = AppSettings.DEFAULT_HORIZON_MODE;
+    private volatile String prefStabilization = AppSettings.DEFAULT_STABILIZATION;
     private volatile String prefGridStyle = "None";
     private volatile boolean prefHistogram = false;
     private volatile String prefHistogramMode = "Luminance";
@@ -432,6 +432,15 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                     .withEndAction(() -> shutterWink.setVisibility(View.GONE))
                     .start();
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getDisplayRotation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.Display display = getDisplay();
+            if (display != null) return display.getRotation();
+        }
+        return getWindowManager().getDefaultDisplay().getRotation();
     }
 
     private void playShutterSound(int soundType) {
@@ -1091,7 +1100,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
             sensorManager.registerListener(sensorEventListener, orientationSensor, SensorManager.SENSOR_DELAY_UI);
         }
         quantizedDeviceRotation = CaptureOrientation.displayRotationToClockwiseDevice(
-                getWindowManager().getDefaultDisplay().getRotation());
+                getDisplayRotation());
         if (orientationEventListener != null && orientationEventListener.canDetectOrientation()) {
             orientationEventListener.enable();
         }
@@ -2853,7 +2862,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     }
 
     private void cycleVideoStabilization() {
-        String current = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        String current = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
         int currentIndex = 0;
         for (int i = 0; i < AppSettings.STABILIZATION_CHOICES.length; i++) {
             if (AppSettings.STABILIZATION_CHOICES[i].equalsIgnoreCase(current)) {
@@ -2981,7 +2990,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 outputModeText.setText("PREPARING VIDEO RECORDING");
             } else if (videoMode) {
                 boolean hdrEnabled = AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false);
-                String codecChoice = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
+                String codecChoice = AppSettings.get(this, AppSettings.VIDEO_CODEC, AppSettings.DEFAULT_VIDEO_CODEC);
                 String codecTag;
                 if (hdrEnabled) {
                     codecTag = videoHdrSupported ? "HEVC · HLG10 HDR" : "HEVC (HLG10 UNAVAILABLE · SDR)";
@@ -3380,7 +3389,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         final boolean isFront = isFrontCamera();
         final boolean wantMirror = AppSettings.getBoolean(this, AppSettings.MIRROR_FRONT, true);
         final int displayClockwise = CaptureOrientation.displayRotationToClockwiseDevice(
-                getWindowManager().getDefaultDisplay().getRotation());
+                getDisplayRotation());
         final int physicalClockwise = quantizedDeviceRotation >= 0 ? quantizedDeviceRotation : displayClockwise;
         final int relativeRotation = ((physicalClockwise - displayClockwise) % 360 + 360) % 360;
         String vAspect = AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen");
@@ -3641,7 +3650,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
                 mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
 
-                String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
+                String codecPref = AppSettings.get(this, AppSettings.VIDEO_CODEC, AppSettings.DEFAULT_VIDEO_CODEC);
                 activeTakeFps = fpsDecision.effectiveFps;
                 if (!fpsDecision.exactMatch) {
                     final int chosenFps = activeTakeFps;
@@ -3860,7 +3869,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                         }
                         videoState.markRecording();
                         kickAudioZoomRamp();
-                        String stabPref = AppSettings.get(MainActivity.this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+                        String stabPref = AppSettings.get(MainActivity.this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
                         if (stabPref.startsWith("Locked")) {
                             lockedVideoPitch = smoothPitchAngle;
                             lockedVideoRoll = smoothRollAngle;
@@ -4056,7 +4065,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean front = facingObj != null && facingObj == CameraCharacteristics.LENS_FACING_FRONT;
         int clockwiseDevice = quantizedDeviceRotation >= 0
                 ? quantizedDeviceRotation
-                : CaptureOrientation.displayRotationToClockwiseDevice(getWindowManager().getDefaultDisplay().getRotation());
+                : CaptureOrientation.displayRotationToClockwiseDevice(getDisplayRotation());
         return CaptureOrientation.calculateCaptureOrientation(sensorOrientation, front, clockwiseDevice);
     }
 
@@ -4090,7 +4099,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         String base = VideoRecordingCoordinator.formatProfileLabel(videoSize,
                 (videoState.isRecordingOrPaused() || videoState.isSwitchingCamera()) ? activeTakeFps + " fps" : AppSettings.get(this, AppSettings.VIDEO_FPS, AppSettings.defaultVideoFps(this)),
                 AppSettings.get(this, AppSettings.VIDEO_ASPECT, "16:9 Widescreen"));
-        String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        String stab = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
         if (stab.startsWith("Locked")) {
             base += " · 🔒 LOCKED";
         } else if (stab.startsWith("Active")) {
@@ -4734,7 +4743,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 .putString(AppSettings.SMART_VIBRANCE_MODE, AppSettings.OVERRIDE_AUTO)
                 .putInt(AppSettings.TINT, 0)
                 .putInt(AppSettings.WHITE_BALANCE, 0)
-                .putString(AppSettings.WHITE_BALANCE_MODE, "Auto · as shot")
+                .putString(AppSettings.WHITE_BALANCE_MODE, AppSettings.DEFAULT_WHITE_BALANCE_MODE)
                 .apply();
         updateReadouts();
         applyLiveFilmPreview();
@@ -5060,7 +5069,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void applyVideoStabButtonUi() {
         if (videoStabButton == null) return;
-        String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        String stab = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
         int padH = dp(headerStabCompact ? 6 : 7);
         videoStabButton.setPadding(padH, 0, padH, 0);
         if (stab.startsWith("Locked")) {
@@ -5494,7 +5503,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private Size chooseRawSize(Size[] sizes) {
         if (sizes == null || sizes.length == 0) return null;
-        String choice = AppSettings.get(this, AppSettings.RAW_SIZE, "12 MP · faster development");
+        String choice = AppSettings.get(this, AppSettings.RAW_SIZE, AppSettings.DEFAULT_RAW_SIZE);
         List<Size> candidates = new ArrayList<>(Arrays.asList(sizes));
         candidates.sort(Comparator.comparingLong(s -> (long) s.getWidth() * s.getHeight()));
         if (choice.startsWith("12 MP")) {
@@ -6947,7 +6956,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean isFront = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
         int clockwiseDevice = quantizedDeviceRotation >= 0
                 ? quantizedDeviceRotation
-                : CaptureOrientation.displayRotationToClockwiseDevice(getWindowManager().getDefaultDisplay().getRotation());
+                : CaptureOrientation.displayRotationToClockwiseDevice(getDisplayRotation());
         return CaptureOrientation.calculateCaptureOrientation(sensorOrientation, isFront, clockwiseDevice);
     }
 
@@ -7941,7 +7950,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         try {
             if (factor < 1f && videoMode && (videoState.isRecordingOrPaused() || videoState.isPreparing())
-                    && AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS").startsWith("Locked")) {
+                    && AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION).startsWith("Locked")) {
                 showMessage("Locked stabilization crops in · wide view unavailable");
                 updateLensButtons(requestedZoom);
                 return;
@@ -8524,7 +8533,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         clearPendingQuickTakeReveal();
         if (hasSnap) {
-            String stabPref = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+            String stabPref = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
             boolean eisEnabled = ModeTransitionMotion.isVideoEisEnabled(stabPref);
             pendingQuickTakeEndScale = ModeTransitionMotion.quickTakeCrossfadeEndScale(eisEnabled);
             pendingQuickTakeReveal = true;
@@ -8849,7 +8858,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         }
         boolean lockedWideBlocked = videoMode
                 && (videoState.isRecordingOrPaused() || videoState.isPreparing())
-                && AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS").startsWith("Locked");
+                && AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION).startsWith("Locked");
         boolean wideAvailable = widePreset.available && !lockedWideBlocked;
         for (int i = 0; i < lensButtons.size(); i++) {
             TextView button = lensButtons.get(i);
@@ -8897,7 +8906,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         Rect active = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         if (active == null) return;
 
-        String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        String stab = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
         boolean isLockedTripod = stab.startsWith("Locked") && (videoState.isRecordingOrPaused() || videoState.isPreparing()) && hasLockedVideoAnchor;
 
         if (isLockedTripod) {
@@ -9320,7 +9329,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void applyOpticalSettings(CaptureRequest.Builder builder, boolean isVideo) {
         if (characteristics == null || builder == null) return;
-        String stab = AppSettings.get(this, AppSettings.STABILIZATION, "Cinema OIS + EIS");
+        String stab = AppSettings.get(this, AppSettings.STABILIZATION, AppSettings.DEFAULT_STABILIZATION);
         boolean actionVideo = isVideo && stab.startsWith("Active");
         int[] availableEis = characteristics.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
         boolean previewEis = actionVideo && Build.VERSION.SDK_INT >= 33 && availableEis != null
@@ -9768,7 +9777,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void chooseWhiteBalance() {
         String[] options = {
-                "Auto · as shot",
+                AppSettings.DEFAULT_WHITE_BALANCE_MODE,
                 "2800 K · incandescent",
                 "3200 K · tungsten",
                 "4000 K · warm LED",
@@ -9882,7 +9891,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         Integer facingValue = characteristics.get(CameraCharacteristics.LENS_FACING);
         int sensorOrientation = sensorValue == null ? 0 : sensorValue;
         int facing = facingValue == null ? CameraCharacteristics.LENS_FACING_BACK : facingValue;
-        int surfaceRotation = getWindowManager().getDefaultDisplay().getRotation();
+        int surfaceRotation = getDisplayRotation();
         int surfaceRotationDegrees = surfaceRotation * 90;
         int sign = facing == CameraCharacteristics.LENS_FACING_FRONT ? 1 : -1;
         int relativeRotation = (sensorOrientation - surfaceRotationDegrees * sign + 360) % 360;

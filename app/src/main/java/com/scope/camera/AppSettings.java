@@ -902,7 +902,7 @@ final class AppSettings {
             int k = p.getInt(WHITE_BALANCE, 0);
             if (k > 0) return k;
         }
-        String mode = p.getString(WHITE_BALANCE_MODE, "Auto · as shot");
+        String mode = p.getString(WHITE_BALANCE_MODE, DEFAULT_WHITE_BALANCE_MODE);
         return parseWhiteBalanceModeKelvin(mode);
     }
 
@@ -919,7 +919,7 @@ final class AppSettings {
     }
 
     static String formatWhiteBalanceMode(int kelvin) {
-        if (kelvin <= 0) return "Auto · as shot";
+        if (kelvin <= 0) return DEFAULT_WHITE_BALANCE_MODE;
         if (kelvin <= 3000) return "2800 K · incandescent";
         if (kelvin <= 3600) return "3200 K · tungsten";
         if (kelvin <= 4500) return "4000 K · warm LED";

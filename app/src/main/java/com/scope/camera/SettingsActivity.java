@@ -18,7 +18,6 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -39,7 +38,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -1302,7 +1300,7 @@ public class SettingsActivity extends Activity {
             AppSettings.prefs(this).edit().putBoolean(key, checked).apply();
             if (AppSettings.VIDEO_HDR.equals(key)) {
                 if (checked) {
-                    String curCodec = AppSettings.get(this, AppSettings.VIDEO_CODEC, "H.264 · Universal");
+                    String curCodec = AppSettings.get(this, AppSettings.VIDEO_CODEC, AppSettings.DEFAULT_VIDEO_CODEC);
                     if (!curCodec.contains("HEVC")) {
                         AppSettings.prefs(this).edit().putString(AppSettings.VIDEO_CODEC, "HEVC (H.265) · High Efficiency").apply();
                         Toast.makeText(this, "10-bit HLG HDR requires HEVC — switched codec to HEVC (H.265).", Toast.LENGTH_LONG).show();
