@@ -25,9 +25,15 @@ android {
     signingConfigs {
         create("likalens") {
             storeFile = keystoreFile
-            storePassword = "androiddebugkey"
-            keyAlias = "likalens"
-            keyPassword = "androiddebugkey"
+            storePassword = System.getenv("LIKALENS_STORE_PASSWORD")
+                ?: (project.findProperty("likalensStorePassword") as String?)
+                ?: "androiddebugkey"
+            keyAlias = System.getenv("LIKALENS_KEY_ALIAS")
+                ?: (project.findProperty("likalensKeyAlias") as String?)
+                ?: "likalens"
+            keyPassword = System.getenv("LIKALENS_KEY_PASSWORD")
+                ?: (project.findProperty("likalensKeyPassword") as String?)
+                ?: "androiddebugkey"
         }
     }
 

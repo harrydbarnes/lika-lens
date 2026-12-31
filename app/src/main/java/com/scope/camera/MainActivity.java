@@ -10796,7 +10796,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
 
     private void showMessage(String message, long durationMs, View.OnClickListener onClickAction) {
         if (isFinishing() || isDestroyed()) return;
-        if (messageView == null) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); return; }
+        if (messageView == null) { UiKit.showToast(this, message); return; }
         long timeoutMs = Math.max(800L, durationMs);
         messageView.setText(message);
         messageView.setOnClickListener(onClickAction);

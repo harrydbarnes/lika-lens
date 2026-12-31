@@ -643,7 +643,7 @@ public class PhotoEditorActivity extends Activity {
                     recordEdit();
                     LutManager.deleteCustomLut(this, look.lutName);
                     look.lutName = "None";
-                    Toast.makeText(this, "LUT deleted", Toast.LENGTH_SHORT).show();
+                    UiKit.showToast(this, "LUT deleted");
                     populateControls();
                     queuePreview();
                 });
@@ -683,7 +683,7 @@ public class PhotoEditorActivity extends Activity {
                 fallback.setType("*/*");
                 startActivityForResult(fallback, REQUEST_CODE_PICK_LUT);
             } catch (Exception ex) {
-                Toast.makeText(this, "File picker unavailable: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+                UiKit.showToast(this, "File picker unavailable: " + ex.getMessage());
             }
         }
     }
@@ -702,7 +702,7 @@ public class PhotoEditorActivity extends Activity {
         try {
             startActivityForResult(intent, REQUEST_CODE_EXPORT_LUT);
         } catch (Exception e) {
-            Toast.makeText(this, "File saver unavailable: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "File saver unavailable: " + e.getMessage());
         }
     }
 
@@ -720,11 +720,11 @@ public class PhotoEditorActivity extends Activity {
                         recordEdit();
                         look.lutName = importedName;
                         look.lutIntensity = 1.0f;
-                        Toast.makeText(this, "Imported 3D LUT: " + importedName, Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Imported 3D LUT: " + importedName);
                         populateControls();
                         queuePreview();
                     } else {
-                        Toast.makeText(this, "Could not import LUT. Ensure file is a valid .cube format.", Toast.LENGTH_LONG).show();
+                        UiKit.showToast(this, "Could not import LUT. Ensure file is a valid .cube format.", true);
                     }
                 });
             });
@@ -748,9 +748,7 @@ public class PhotoEditorActivity extends Activity {
                 final boolean exported = ok;
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    Toast.makeText(this,
-                            exported ? "Exported 33³ .cube LUT" : "Could not export .cube LUT.",
-                            exported ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                    UiKit.showToast(this, exported ? "Exported 33³ .cube LUT" : "Could not export .cube LUT.", !exported);
                 });
             });
         }
@@ -1025,7 +1023,7 @@ public class PhotoEditorActivity extends Activity {
                     status.setText("COULD NOT OPEN SENSOR ORIGINAL");
                     saveButton.setEnabled(false);
                     updateInputAvailability();
-                    Toast.makeText(this, "Could not develop this frame.", Toast.LENGTH_SHORT).show();
+                    UiKit.showToast(this, "Could not develop this frame.");
                 });
             }
         });
@@ -1122,7 +1120,7 @@ public class PhotoEditorActivity extends Activity {
             mainHandler.post(() -> {
                 if (!saveJob.move(saveTicket, error == null ? JobState.Phase.READY : JobState.Phase.FAILED) || isFinishing() || isDestroyed()) return;
                 if (error == null) {
-                    Toast.makeText(this, "Copy saved to Pictures/Lika Lens. Original unchanged.", Toast.LENGTH_LONG).show();
+                    UiKit.showToast(this, "Copy saved to Pictures/Lika Lens. Original unchanged.", true);
                     setResult(RESULT_OK, new Intent().setData(savedPhoto.uri)
                             .putExtra(PhotoViewerActivity.EXTRA_NAME, savedPhoto.name));
                     finish();
@@ -1138,7 +1136,7 @@ public class PhotoEditorActivity extends Activity {
     }
     @Override public void onBackPressed() { requestCloseEditor(); }
     private void requestCloseEditor() {
-        if (saveJob.isBusy()) { Toast.makeText(this, "Finishing your photo copy…", Toast.LENGTH_SHORT).show(); return; }
+        if (saveJob.isBusy()) { UiKit.showToast(this, "Finishing your photo copy…"); return; }
         if (initialLook != null && !initialLook.toJson().equals(look.toJson())) {
             new AlertDialog.Builder(this).setTitle("Discard adjustments?")
                     .setMessage("Your original is unchanged. These unsaved adjustments will be lost.")
@@ -1184,7 +1182,7 @@ public class PhotoEditorActivity extends Activity {
             String title = item.getTitle().toString();
             if (title.equals("Copy look")) {
                 PhotoEditStore.copyToClipboard(this, look);
-                Toast.makeText(this, "Look copied", Toast.LENGTH_SHORT).show();
+                UiKit.showToast(this, "Look copied");
             } else if (title.equals("Paste look")) {
                 RawDeveloper.Look copied = PhotoEditStore.pasteFromClipboard(this);
                 if (copied != null) { recordEdit(); look = copied; refreshEditingState(); }
@@ -1347,7 +1345,7 @@ public class PhotoEditorActivity extends Activity {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) name = "Recipe " + slot;
                     AppSettings.saveCustomRecipe(this, slot, name, look.toJson());
-                    Toast.makeText(this, "Saved to Recipe " + slot + " (" + name + ")", Toast.LENGTH_SHORT).show();
+                    UiKit.showToast(this, "Saved to Recipe " + slot + " (" + name + ")");
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

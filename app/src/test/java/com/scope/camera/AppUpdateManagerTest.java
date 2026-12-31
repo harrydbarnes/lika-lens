@@ -278,4 +278,23 @@ public class AppUpdateManagerTest {
         assertFalse(AppUpdateManager.isDownloadOrInstallActive(AppUpdateManager.UpdateState.FAILED));
         assertFalse(AppUpdateManager.isDownloadOrInstallActive(AppUpdateManager.UpdateState.CANCELLED));
     }
+
+    @Test
+    public void testTrustedDownloadUrlAndSha256DigestParsing() {
+        assertTrue(AppUpdateManager.isTrustedDownloadUrl("https://github.com/harrydbarnes/lika-lens/releases/download/v1.0/app.apk"));
+        assertTrue(AppUpdateManager.isTrustedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123"));
+        assertTrue(AppUpdateManager.isTrustedDownloadUrl("https://release-assets.githubusercontent.com/abc/app.apk"));
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl("http://github.com/harrydbarnes/lika-lens/releases/download/v1.0/app.apk"));
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl("https://evil.example.com/app.apk"));
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl("https://github.com.evil.com/app.apk"));
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl(null));
+        assertFalse(AppUpdateManager.isTrustedDownloadUrl(""));
+
+        String validHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assertEquals(validHex, AppUpdateManager.parseSha256Digest("sha256:" + validHex.toUpperCase()));
+        assertEquals(validHex, AppUpdateManager.parseSha256Digest(validHex));
+        assertNull(AppUpdateManager.parseSha256Digest("sha256:tooshort"));
+        assertNull(AppUpdateManager.parseSha256Digest("sha256:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"));
+        assertNull(AppUpdateManager.parseSha256Digest(null));
+    }
 }

@@ -26,7 +26,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.widget.VideoView;
 import android.util.Log;
 
@@ -808,7 +807,7 @@ public class PhotoViewerActivity extends Activity {
             openingMediaReady = true;
             finishOpeningAnimationIfReady();
             mainHandler.removeCallbacks(videoProgressTicker);
-            Toast.makeText(this, "Could not play this video.", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "Could not play this video.");
             return true;
         });
 
@@ -1001,7 +1000,7 @@ public class PhotoViewerActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     dialog.dismiss();
                     if (deleted) {
-                        Toast.makeText(this, wasVideo ? "Video deleted" : "Frame deleted", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, wasVideo ? "Video deleted" : "Frame deleted");
                         allPhotos = remaining != null ? remaining : new ArrayList<>();
                         if (allPhotos.isEmpty()) {
                             finish();
@@ -1023,7 +1022,7 @@ public class PhotoViewerActivity extends Activity {
                             loadPhoto();
                         }
                     } else {
-                        Toast.makeText(this, "Could not delete this item", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Could not delete this item");
                     }
                 });
             });
@@ -1100,7 +1099,7 @@ public class PhotoViewerActivity extends Activity {
             startActivity(Intent.createChooser(share,
                     isVideo ? "Share Lika Lens Video" : (isGif ? "Share Lika Lens GIF" : "Share Lika Lens Photo")));
         } catch (Exception e) {
-            Toast.makeText(this, "Could not share this item.", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "Could not share this item.");
         }
     }
 
@@ -1156,7 +1155,7 @@ public class PhotoViewerActivity extends Activity {
 
     private void openEditor() {
         if (!currentHasRaw) {
-            Toast.makeText(this, "Editable RAW original was cleared or unavailable · Processed JPEG stays intact", Toast.LENGTH_LONG).show();
+            UiKit.showToast(this, "Editable RAW original was cleared or unavailable · Processed JPEG stays intact", true);
             return;
         }
         Intent edit = new Intent(this, PhotoEditorActivity.class);
@@ -1320,7 +1319,7 @@ public class PhotoViewerActivity extends Activity {
                     if (imageJob.move(ticket, JobState.Phase.FAILED) && !isDestroyed()) {
                         openingMediaReady = true;
                         finishOpeningAnimationIfReady();
-                        Toast.makeText(this, "Could not open this frame.", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Could not open this frame.");
                     }
                 });
             }

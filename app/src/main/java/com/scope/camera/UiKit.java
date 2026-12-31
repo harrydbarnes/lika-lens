@@ -196,4 +196,80 @@ final class UiKit {
         if (onPositive != null) pos.setOnClickListener(v -> onPositive.run());
         return actions;
     }
+
+    private static final String TOAST_VIEW_TAG = "lika_darkroom_toast_pill";
+    private static final android.os.Handler TOAST_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    static void showToast(Context context, CharSequence message) {
+        showToast(context, message, false);
+    }
+
+    static void showToast(Context context, CharSequence message, boolean longDuration) {
+        if (context == null || message == null || message.length() == 0) return;
+        Runnable show = () -> {
+            if (!(context instanceof Activity)) {
+                android.widget.Toast.makeText(context, message,
+                        longDuration ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Activity activity = (Activity) context;
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            Window window = activity.getWindow();
+            View decor = window != null ? window.getDecorView() : null;
+            if (!(decor instanceof ViewGroup)) {
+                android.widget.Toast.makeText(activity, message,
+                        longDuration ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ViewGroup root = (ViewGroup) decor;
+            TextView pill = root.findViewWithTag(TOAST_VIEW_TAG);
+            if (pill == null) {
+                pill = new TextView(activity);
+                pill.setTag(TOAST_VIEW_TAG);
+                pill.setTextSize(11.5f);
+                pill.setTextColor(0xfff1f2ec);
+                pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                pill.setGravity(Gravity.CENTER);
+                pill.setMaxLines(3);
+                pill.setPadding(dp(activity, 18), dp(activity, 10), dp(activity, 18), dp(activity, 10));
+                pill.setBackground(round(activity, 0xee14191a, 20f, 0x99d7b574, dp(activity, 1)));
+                pill.setElevation(dp(activity, 10));
+                pill.setClickable(false);
+                pill.setFocusable(false);
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+                );
+                lp.leftMargin = dp(activity, 24);
+                lp.rightMargin = dp(activity, 24);
+                lp.bottomMargin = dp(activity, 72);
+                root.addView(pill, lp);
+            }
+            Object prevHide = pill.getTag(android.R.id.hint);
+            if (prevHide instanceof Runnable) {
+                pill.removeCallbacks((Runnable) prevHide);
+            }
+            pill.animate().cancel();
+            pill.setText(message);
+            pill.setVisibility(View.VISIBLE);
+            pill.setAlpha(0f);
+            pill.setTranslationY(dp(activity, 8));
+            pill.animate().alpha(1f).translationY(0f).setDuration(140).start();
+
+            final TextView target = pill;
+            Runnable hide = () -> {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                target.animate().alpha(0f).translationY(dp(activity, 6)).setDuration(220)
+                        .withEndAction(() -> target.setVisibility(View.GONE)).start();
+            };
+            pill.setTag(android.R.id.hint, hide);
+            pill.postDelayed(hide, longDuration ? 3500L : 2100L);
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            show.run();
+        } else {
+            TOAST_HANDLER.post(show);
+        }
+    }
 }

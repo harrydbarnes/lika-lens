@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Handler;
-import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.text.SimpleDateFormat;
@@ -48,10 +47,10 @@ public final class GifExporter {
     static GifStudioDialogs.ProgressHandle startExport(Activity activity, Params input, ExecutorService worker,
                                                        Handler mainHandler, JobState job) {
         if (input.isVideoMode && input.videoUri == null) {
-            Toast.makeText(activity, "Please choose a video first", Toast.LENGTH_SHORT).show(); return null;
+            UiKit.showToast(activity, "Please choose a video first"); return null;
         }
         if (!input.isVideoMode && (input.photoUris==null || input.photoUris.size() < 2)) {
-            Toast.makeText(activity, "Please select at least 2 photos for an animated GIF", Toast.LENGTH_SHORT).show(); return null;
+            UiKit.showToast(activity, "Please select at least 2 photos for an animated GIF"); return null;
         }
         long ticket = job.tryBegin(JobState.Phase.EXTRACTING);
         if (ticket == 0) return null;
@@ -200,7 +199,7 @@ public final class GifExporter {
                     if (current(activity, job, ticket)) {
                         job.move(ticket, JobState.Phase.FAILED);
                         progress.dismiss();
-                        Toast.makeText(activity, "Export failed: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                        UiKit.showToast(activity, "Export failed: " + error.getMessage(), true);
                     }
                 });
             } finally {

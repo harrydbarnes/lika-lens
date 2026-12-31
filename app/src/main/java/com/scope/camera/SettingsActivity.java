@@ -42,7 +42,6 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.util.Log;
 
 import java.io.File;
@@ -569,7 +568,7 @@ public class SettingsActivity extends Activity {
         if (checkUpdatesDetailView != null) {
             checkUpdatesDetailView.setText("Checking GitHub Releases…");
         }
-        Toast.makeText(this, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show();
+        UiKit.showToast(this, "Checking GitHub for updates…");
         AppUpdateManager.checkForUpdate(this, true, new AppUpdateManager.UpdateCallback() {
             @Override
             public void onUpdateAvailable(AppUpdateManager.UpdateInfo updateInfo) {
@@ -582,7 +581,7 @@ public class SettingsActivity extends Activity {
             public void onNoUpdateAvailable() {
                 if (isFinishing() || isDestroyed()) return;
                 refreshUpdateStatusSummary();
-                Toast.makeText(SettingsActivity.this, "You're running the latest version of Lika Lens.", Toast.LENGTH_SHORT).show();
+                UiKit.showToast(SettingsActivity.this, "You're running the latest version of Lika Lens.");
             }
 
             @Override
@@ -591,7 +590,7 @@ public class SettingsActivity extends Activity {
                 if (checkUpdatesDetailView != null) {
                     checkUpdatesDetailView.setText("Check failed: " + (message != null ? message : "Network error"));
                 }
-                Toast.makeText(SettingsActivity.this, "Update check failed: " + message, Toast.LENGTH_SHORT).show();
+                UiKit.showToast(SettingsActivity.this, "Update check failed: " + message);
             }
         });
     }
@@ -1155,7 +1154,7 @@ public class SettingsActivity extends Activity {
                 if (AppSettings.VIDEO_CODEC.equals(key) && !option.contains("HEVC")
                         && AppSettings.getBoolean(this, AppSettings.VIDEO_HDR, false)) {
                     AppSettings.prefs(this).edit().putBoolean(AppSettings.VIDEO_HDR, false).apply();
-                    Toast.makeText(this, "Turned off 10-bit HLG HDR because HDR requires HEVC.", Toast.LENGTH_LONG).show();
+                    UiKit.showToast(this, "Turned off 10-bit HLG HDR because HDR requires HEVC.", true);
                     rebuildContent(false);
                 } else if (AppSettings.EDITABLE_ARCHIVE_LIMIT.equals(key)) {
                     final android.content.Context appContext = getApplicationContext();
@@ -1303,7 +1302,7 @@ public class SettingsActivity extends Activity {
                     String curCodec = AppSettings.get(this, AppSettings.VIDEO_CODEC, AppSettings.DEFAULT_VIDEO_CODEC);
                     if (!curCodec.contains("HEVC")) {
                         AppSettings.prefs(this).edit().putString(AppSettings.VIDEO_CODEC, "HEVC (H.265) · High Efficiency").apply();
-                        Toast.makeText(this, "10-bit HLG HDR requires HEVC — switched codec to HEVC (H.265).", Toast.LENGTH_LONG).show();
+                        UiKit.showToast(this, "10-bit HLG HDR requires HEVC — switched codec to HEVC (H.265).", true);
                     }
                 }
                 rebuildContent(false);
@@ -1474,7 +1473,7 @@ public class SettingsActivity extends Activity {
                         if (activeBrain != null && activeBrain.startsWith("[RECIPE " + slot)) {
                             AppSettings.prefs(this).edit().putString(AppSettings.BRAIN, AppSettings.BRAIN_LIKA_FILM).apply();
                         }
-                        Toast.makeText(this, "Deleted recipe slot " + slot, Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Deleted recipe slot " + slot);
                         rebuildContent(false);
                     })
                     .show());
@@ -1563,7 +1562,7 @@ public class SettingsActivity extends Activity {
                     if (lutName.equalsIgnoreCase(activeLut)) {
                         AppSettings.prefs(this).edit().putString(AppSettings.LUT_NAME, "None").apply();
                     }
-                    Toast.makeText(this, "Deleted LUT: " + lutName, Toast.LENGTH_SHORT).show();
+                    UiKit.showToast(this, "Deleted LUT: " + lutName);
                     if ("LOOKS".equals(activeCategory)) triggerHeroUpdate();
                     rebuildContent(false);
                 })
@@ -1622,7 +1621,7 @@ public class SettingsActivity extends Activity {
                             msg += " · " + res.skippedActiveCount + " in use kept";
                         }
                     }
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                    UiKit.showToast(this, msg, true);
                     rebuildContent(false);
                 });
             });
@@ -1647,7 +1646,7 @@ public class SettingsActivity extends Activity {
                 fallback.setType("*/*");
                 startActivityForResult(fallback, REQUEST_CODE_PICK_LUT);
             } catch (Exception ex) {
-                Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show();
+                UiKit.showToast(this, "File picker unavailable");
             }
         }
     }
@@ -1708,7 +1707,7 @@ public class SettingsActivity extends Activity {
                             Log.w(TAG, "Failed to prepare settings backup", e);
                             mainHandler.post(() -> {
                                 if (!isFinishing() && !isDestroyed()) {
-                                    Toast.makeText(this, "Could not create backup: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                    UiKit.showToast(this, "Could not create backup: " + e.getMessage(), true);
                                 }
                             });
                         }
@@ -1730,7 +1729,7 @@ public class SettingsActivity extends Activity {
         } catch (Exception e) {
             pendingBackupName = null;
             pendingBackupJson = null;
-            Toast.makeText(this, "File saver unavailable. Try Share backup instead.", Toast.LENGTH_LONG).show();
+            UiKit.showToast(this, "File saver unavailable. Try Share backup instead.", true);
         }
     }
 
@@ -1749,7 +1748,7 @@ public class SettingsActivity extends Activity {
                 fallback.setType("*/*");
                 startActivityForResult(fallback, REQUEST_CODE_IMPORT_BACKUP);
             } catch (Exception ex) {
-                Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show();
+                UiKit.showToast(this, "File picker unavailable");
             }
         }
     }
@@ -1770,14 +1769,14 @@ public class SettingsActivity extends Activity {
                         startActivity(Intent.createChooser(share, "Share Lika Lens Backup"));
                     } catch (Exception e) {
                         Log.w(TAG, "Failed to share backup", e);
-                        Toast.makeText(this, "Could not share backup.", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Could not share backup.");
                     }
                 });
             } catch (Exception e) {
                 Log.w(TAG, "Failed to write backup for share", e);
                 mainHandler.post(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        Toast.makeText(this, "Could not share backup.", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Could not share backup.");
                     }
                 });
             }
@@ -1842,13 +1841,13 @@ public class SettingsActivity extends Activity {
                         if (res.failedLuts > 0) {
                             msg += " (" + res.failedLuts + " LUT failed)";
                         }
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                        UiKit.showToast(this, msg, true);
                     });
                 } catch (Exception e) {
                     Log.w(TAG, "Failed to restore backup", e);
                     mainHandler.post(() -> {
                         if (!isFinishing() && !isDestroyed()) {
-                            Toast.makeText(this, "Could not restore backup: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            UiKit.showToast(this, "Could not restore backup: " + e.getMessage(), true);
                         }
                     });
                 }
@@ -1870,10 +1869,10 @@ public class SettingsActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     if (name != null) {
                         AppSettings.prefs(this).edit().putString(AppSettings.LUT_NAME, name).apply();
-                        Toast.makeText(this, "Imported 3D LUT: " + name, Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(this, "Imported 3D LUT: " + name);
                         rebuildContent();
                     } else {
-                        Toast.makeText(this, "Could not import LUT. Ensure valid .cube format.", Toast.LENGTH_LONG).show();
+                        UiKit.showToast(this, "Could not import LUT. Ensure valid .cube format.", true);
                     }
                 });
             });
@@ -1897,7 +1896,7 @@ public class SettingsActivity extends Activity {
                         Log.w(TAG, "Failed to write backup file", e);
                         mainHandler.post(() -> {
                             if (!isFinishing() && !isDestroyed()) {
-                                Toast.makeText(this, "Could not save backup: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                UiKit.showToast(this, "Could not save backup: " + e.getMessage(), true);
                             }
                         });
                     }
@@ -1919,7 +1918,7 @@ public class SettingsActivity extends Activity {
                     Log.w(TAG, "Failed to read/parse imported backup", e);
                     mainHandler.post(() -> {
                         if (!isFinishing() && !isDestroyed()) {
-                            Toast.makeText(this, "Invalid backup file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            UiKit.showToast(this, "Invalid backup file: " + e.getMessage(), true);
                         }
                     });
                 }

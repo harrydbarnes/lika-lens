@@ -9,7 +9,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -113,7 +112,7 @@ final class AdjustControlsDialog {
                         },
                         () -> {
                             if (enabled.size() <= 1) {
-                                Toast.makeText(activity, "Keep at least one control in Adjust.", Toast.LENGTH_SHORT).show();
+                                UiKit.showToast(activity, "Keep at least one control in Adjust.");
                                 return;
                             }
                             enabled.remove(index);
@@ -161,7 +160,7 @@ final class AdjustControlsDialog {
             enabled.addAll(AppSettings.getAdjustControls(activity));
             if (onChanged != null) onChanged.run();
             renderRef[0].run();
-            Toast.makeText(activity, "Adjust controls reset to default.", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(activity, "Adjust controls reset to default.");
         });
         done.setOnClickListener(v -> {
             UiKit.hapticClick(activity, v);

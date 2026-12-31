@@ -19,7 +19,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -599,7 +598,7 @@ public class GalleryActivity extends Activity {
                         selectionMode = SelectionMode.SELECTING;
                         selectedUris.add(photo.uri);
                         refreshSelectionStates();
-                        Toast.makeText(GalleryActivity.this, "Photo selected. Tap more photos, then choose Actions.", Toast.LENGTH_SHORT).show();
+                        UiKit.showToast(GalleryActivity.this, "Photo selected. Tap more photos, then choose Actions.");
                     }
                     return true;
                 });
@@ -641,7 +640,7 @@ public class GalleryActivity extends Activity {
         selectionMode = SelectionMode.SELECTING;
         selectedUris.clear();
         refreshSelectionStates();
-        Toast.makeText(this, "Select photos, then choose Actions", Toast.LENGTH_SHORT).show();
+        UiKit.showToast(this, "Select photos, then choose Actions");
     }
 
     private void exitSelectionMode() {
@@ -674,7 +673,7 @@ public class GalleryActivity extends Activity {
 
     private void launchGifStudioWithSelection() {
         if (selectedUris.size() < 2) {
-            Toast.makeText(this, "Please select at least 2 frames for GIF", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "Please select at least 2 frames for GIF");
             return;
         }
         ArrayList<String> uriStrings = new ArrayList<>(selectedUris.size());
@@ -743,20 +742,20 @@ public class GalleryActivity extends Activity {
     private void generateContactSheet() {
         List<PhotoRepository.Photo> photos = selectedImagePhotos();
         if (photos.isEmpty()) {
-            Toast.makeText(this, "Select photos (not videos) to generate proof sheet", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "Select photos (not videos) to generate proof sheet");
             return;
         }
         final long proofTicket = exportJob.tryBegin(JobState.Phase.SAVING);
         if (proofTicket == 0) return;
         exportStatusLabel = "CREATING PROOF SHEET…";
         updateSelectionBar();
-        Toast.makeText(this, "Developing 35mm Darkroom Proof Sheet…", Toast.LENGTH_SHORT).show();
+        UiKit.showToast(this, "Developing 35mm Darkroom Proof Sheet…");
         ContactSheetGenerator.generate(this, photos, new ContactSheetGenerator.Callback() {
             @Override
             public void onCompleted(Uri savedUri, String fileName) {
                 if (!exportJob.move(proofTicket, JobState.Phase.READY) || isDestroyed() || isFinishing()) return;
                 updateSelectionBar();
-                Toast.makeText(GalleryActivity.this, "Proof sheet saved to Pictures/Lika Lens", Toast.LENGTH_LONG).show();
+                UiKit.showToast(GalleryActivity.this, "Proof sheet saved to Pictures/Lika Lens", true);
                 loadPhotos();
                 Intent view = new Intent(GalleryActivity.this, PhotoViewerActivity.class);
                 view.putExtra(PhotoViewerActivity.EXTRA_URI, savedUri.toString());
@@ -769,7 +768,7 @@ public class GalleryActivity extends Activity {
             public void onError(String message) {
                 if (!exportJob.move(proofTicket, JobState.Phase.FAILED) || isDestroyed() || isFinishing()) return;
                 updateSelectionBar();
-                Toast.makeText(GalleryActivity.this, message, Toast.LENGTH_SHORT).show();
+                UiKit.showToast(GalleryActivity.this, message);
             }
         });
     }
@@ -896,7 +895,7 @@ public class GalleryActivity extends Activity {
             if (!p.isVideo && p.uri != null) uriStrings.add(p.uri.toString());
         }
         if (uriStrings.size() < 2) {
-            Toast.makeText(this, "Please select at least 2 photos for GIF (or choose Video to GIF)", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "Please select at least 2 photos for GIF (or choose Video to GIF)");
             return;
         }
         Intent intent = new Intent(this, GifStudioActivity.class);
@@ -943,7 +942,7 @@ public class GalleryActivity extends Activity {
             mainHandler.post(() -> {
                 if (!exportJob.move(exportTicket, JobState.Phase.READY) || isFinishing() || isDestroyed()) return;
                 exitSelectionMode();
-                Toast.makeText(this, "Saved " + completed + " of " + snapshot.size() + " copies. Originals unchanged.", Toast.LENGTH_LONG).show();
+                UiKit.showToast(this, "Saved " + completed + " of " + snapshot.size() + " copies. Originals unchanged.", true);
                 loadPhotos();
             });
         });

@@ -29,7 +29,6 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -314,9 +313,16 @@ public final class AppUpdateManager {
         public final String apkName;
         public final long apkSize;
         public final String publishedAt;
+        public final String apkSha256;
 
         public UpdateInfo(String tagName, String title, String changelog, boolean isBeta,
                           String apkDownloadUrl, String apkName, long apkSize, String publishedAt) {
+            this(tagName, title, changelog, isBeta, apkDownloadUrl, apkName, apkSize, publishedAt, null);
+        }
+
+        public UpdateInfo(String tagName, String title, String changelog, boolean isBeta,
+                          String apkDownloadUrl, String apkName, long apkSize, String publishedAt,
+                          String apkSha256) {
             this.tagName = tagName;
             this.title = title;
             this.changelog = changelog;
@@ -325,6 +331,7 @@ public final class AppUpdateManager {
             this.apkName = apkName;
             this.apkSize = apkSize;
             this.publishedAt = publishedAt;
+            this.apkSha256 = apkSha256;
         }
     }
 
@@ -540,6 +547,7 @@ public final class AppUpdateManager {
         String apkUrl = null;
         String apkName = null;
         long apkSize = 0L;
+        String apkSha256 = null;
         if (assets != null) {
             for (int j = 0; j < assets.length(); j++) {
                 JSONObject asset = assets.optJSONObject(j);
@@ -549,6 +557,7 @@ public final class AppUpdateManager {
                     apkUrl = asset.optString("browser_download_url", null);
                     apkName = name;
                     apkSize = asset.optLong("size", 0L);
+                    apkSha256 = parseSha256Digest(asset.optString("digest", null));
                     break;
                 }
             }
@@ -556,7 +565,39 @@ public final class AppUpdateManager {
         if (requireApkAsset && (apkUrl == null || apkUrl.isEmpty())) {
             return null;
         }
-        return new UpdateInfo(tagName, title, body, isPrerelease, apkUrl, apkName, apkSize, publishedAt);
+        return new UpdateInfo(tagName, title, body, isPrerelease, apkUrl, apkName, apkSize, publishedAt, apkSha256);
+    }
+
+    static String parseSha256Digest(String digest) {
+        if (digest == null) return null;
+        String trimmed = digest.trim().toLowerCase(Locale.US);
+        if (trimmed.startsWith("sha256:")) {
+            trimmed = trimmed.substring(7).trim();
+        }
+        if (trimmed.length() != 64) return null;
+        for (int i = 0; i < 64; i++) {
+            char c = trimmed.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) return null;
+        }
+        return trimmed;
+    }
+
+    static boolean isTrustedDownloadUrl(String urlString) {
+        if (urlString == null || urlString.trim().isEmpty()) return false;
+        try {
+            URL url = new URL(urlString.trim());
+            if (!"https".equalsIgnoreCase(url.getProtocol())) return false;
+            String host = url.getHost();
+            if (host == null) return false;
+            String lower = host.toLowerCase(Locale.US);
+            return "github.com".equals(lower)
+                    || "objects.githubusercontent.com".equals(lower)
+                    || "release-assets.githubusercontent.com".equals(lower)
+                    || "github-releases.githubusercontent.com".equals(lower);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
@@ -818,26 +859,33 @@ public final class AppUpdateManager {
 
             HttpURLConnection conn = null;
             try {
+                if (!isTrustedDownloadUrl(info.apkDownloadUrl)) {
+                    throw new java.io.IOException("Untrusted APK download URL");
+                }
                 URL url = new URL(info.apkDownloadUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestProperty("User-Agent", "LikaLens-Android");
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
 
                 int responseCode = conn.getResponseCode();
                 int redirects = 0;
-                // Follow redirect chain (e.g. github.com -> objects.githubusercontent.com AWS S3 signed URL)
+                // Follow redirect chain (e.g. github.com -> objects.githubusercontent.com)
                 while ((responseCode == HttpURLConnection.HTTP_MOVED_TEMP
                         || responseCode == HttpURLConnection.HTTP_MOVED_PERM
                         || responseCode == 307
                         || responseCode == 308) && redirects < 5) {
                     String newUrl = conn.getHeaderField("Location");
                     if (newUrl == null) break;
+                    if (!isTrustedDownloadUrl(newUrl)) {
+                        throw new java.io.IOException("Untrusted APK redirect URL");
+                    }
                     conn.disconnect();
                     url = new URL(newUrl);
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestProperty("User-Agent", "LikaLens-Android");
+                    conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
                     responseCode = conn.getResponseCode();
@@ -851,6 +899,9 @@ public final class AppUpdateManager {
                 long totalBytes = conn.getContentLengthLong();
                 if (totalBytes <= 0) totalBytes = info.apkSize;
 
+                java.security.MessageDigest sha256 = (info.apkSha256 != null && !info.apkSha256.isEmpty())
+                        ? java.security.MessageDigest.getInstance("SHA-256") : null;
+
                 try (InputStream input = conn.getInputStream();
                      FileOutputStream output = new FileOutputStream(tempFile)) {
                     byte[] buffer = new byte[32 * 1024];
@@ -861,6 +912,7 @@ public final class AppUpdateManager {
                     while ((count = input.read(buffer)) != -1) {
                         if (!session.owns(downloadTicket)) break;
                         output.write(buffer, 0, count);
+                        if (sha256 != null) sha256.update(buffer, 0, count);
                         downloaded += count;
                         long now = System.currentTimeMillis();
                         if (now - lastProgressUpdate > 100 || downloaded == totalBytes) {
@@ -885,6 +937,17 @@ public final class AppUpdateManager {
                 if (!isDownloadedApkValid(tempFile, info.apkSize)) {
                     if (tempFile.exists()) tempFile.delete();
                     throw new java.io.IOException("Downloaded APK is incomplete");
+                }
+                if (sha256 != null) {
+                    byte[] digestBytes = sha256.digest();
+                    StringBuilder hex = new StringBuilder(64);
+                    for (byte b : digestBytes) {
+                        hex.append(String.format(Locale.US, "%02x", b));
+                    }
+                    if (!hex.toString().equalsIgnoreCase(info.apkSha256)) {
+                        if (tempFile.exists()) tempFile.delete();
+                        throw new java.io.IOException("Downloaded APK failed SHA-256 verification");
+                    }
                 }
                 if (destFile.exists() && !destFile.delete()) {
                     throw new java.io.IOException("Could not replace existing APK");
@@ -938,7 +1001,7 @@ public final class AppUpdateManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (!activity.getPackageManager().canRequestPackageInstalls()) {
                 session.state = UpdateState.AWAITING_PERMISSION;
-                Toast.makeText(activity, "Please allow Lika Lens to install updates", Toast.LENGTH_LONG).show();
+                UiKit.showToast(activity, "Please allow Lika Lens to install updates", true);
                 Intent permissionIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
                 permissionIntent.setData(Uri.parse("package:" + activity.getPackageName()));
                 try {
@@ -1024,7 +1087,7 @@ public final class AppUpdateManager {
         } catch (Exception e) {
             session.state = UpdateState.READY_TO_INSTALL;
             Log.e(TAG, "Failed to start package installer", e);
-            Toast.makeText(activity, "Could not open installer: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            UiKit.showToast(activity, "Could not open installer: " + e.getMessage());
             if (session.info != null) {
                 showUpdateDialog(activity, session.info);
             }
@@ -1092,7 +1155,7 @@ public final class AppUpdateManager {
                     String msg = (statusMessage != null && !statusMessage.trim().isEmpty())
                             ? statusMessage.trim()
                             : ("Install failed (code " + status + ")");
-                    Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    UiKit.showToast(act, msg, true);
                 }
             }
         });
@@ -1143,7 +1206,7 @@ public final class AppUpdateManager {
                     || activity.getPackageManager().canRequestPackageInstalls();
 
             if (canInstall && isDownloadedApkValid(session.apk, expectedSize)) {
-                Toast.makeText(activity, "Permission granted. Starting installation…", Toast.LENGTH_SHORT).show();
+                UiKit.showToast(activity, "Permission granted. Starting installation…");
                 promptInstall(activity, session.apk, session.info);
             } else if (session.info != null) {
                 showUpdateDialog(activity, session.info);

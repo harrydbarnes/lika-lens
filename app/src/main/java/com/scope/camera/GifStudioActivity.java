@@ -15,7 +15,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -539,7 +538,7 @@ public class GifStudioActivity extends Activity implements GifStudioControlsBuil
             startActivityForResult(Intent.createChooser(intent, "Select Photos for GIF"), PICK_PHOTO_REQUEST);
         } catch (RuntimeException e) {
             picker = Picker.NONE;
-            Toast.makeText(this, "No photo picker available.", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "No photo picker available.");
         }
     }
 
@@ -552,7 +551,7 @@ public class GifStudioActivity extends Activity implements GifStudioControlsBuil
             startActivityForResult(Intent.createChooser(intent, "Select Video for GIF"), PICK_VIDEO_REQUEST);
         } catch (RuntimeException e) {
             picker = Picker.NONE;
-            Toast.makeText(this, "No video picker available.", Toast.LENGTH_SHORT).show();
+            UiKit.showToast(this, "No video picker available.");
         }
     }
 
