@@ -1937,14 +1937,11 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         boolean isWide = windowInfo.isLandscape || (windowInfo.widthDp >= windowInfo.heightDp);
         assembleCameraLayout(isWide);
 
-        messageView = label("", 10, BG, true);
-        messageView.setGravity(Gravity.CENTER);
-        messageView.setPadding(dp(16), dp(10), dp(16), dp(10));
-        messageView.setBackground(round(0xffe8efd9, 24, 0x00ffffff, 0));
+        messageView = new TextView(this);
+        UiKit.styleToastPill(this, messageView);
         messageView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams messageLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        messageLp.bottomMargin = dp(24);
-        root.addView(messageView, messageLp);
+        root.addView(messageView, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        updateMessageViewLayoutParams(isWide);
 
         shutterWink = new View(this);
         shutterWink.setBackgroundColor(0xff060809);
@@ -2613,6 +2610,7 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
                 overlay.addView(settingsButton, settingsLp);
             }
         }
+        updateMessageViewLayoutParams(isWide);
     }
 
     private int wideSideGripWidthDp(WindowMetricsHelper.WindowSizeInfo windowInfo) {
@@ -10790,6 +10788,44 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
         cameraLifecycleState = CameraLifecycleState.CLOSED;
     }
 
+    private void updateMessageViewLayoutParams(boolean isWide) {
+        if (messageView == null) return;
+        Rect safeInsets = WindowMetricsHelper.getSafeInsets(root);
+        int screenWidth = root != null && root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = root != null && root.getHeight() > 0 ? root.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) messageView.getLayoutParams();
+        if (lp == null) {
+            lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        }
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        if (!isWide) {
+            RectF frame = framingRect(screenWidth, screenHeight);
+            RectF hudBounds = new RectF();
+            portraitHudBounds(screenWidth, screenHeight, frame, hudBounds);
+            int clearanceAboveHudBottom = dp(66);
+            boolean mfOpen = manualFocusPanel != null && manualFocusPanel.getVisibility() == View.VISIBLE;
+            boolean zoomOpen = zoomSliderPanel != null && zoomSliderPanel.getVisibility() == View.VISIBLE;
+            if (mfOpen && zoomOpen) {
+                clearanceAboveHudBottom += dp(88);
+            } else if (mfOpen || zoomOpen) {
+                clearanceAboveHudBottom += dp(44);
+            }
+            int fromBottom = Math.round(screenHeight - hudBounds.bottom) + clearanceAboveHudBottom;
+            lp.bottomMargin = Math.max(safeInsets.bottom + dp(24), fromBottom);
+            lp.leftMargin = dp(24) + safeInsets.left;
+            lp.rightMargin = dp(24) + safeInsets.right;
+        } else {
+            WindowMetricsHelper.WindowSizeInfo windowInfo = WindowMetricsHelper.computeWindowSizeInfo(this);
+            int gripWidthPx = dp(wideSideGripWidthDp(windowInfo));
+            boolean leftHand = AppSettings.isLeftHandMode(
+                    AppSettings.get(this, AppSettings.LEFT_HAND_MODE, AppSettings.LEFT_HAND_OFF));
+            lp.bottomMargin = Math.max(dp(20), safeInsets.bottom + dp(16));
+            lp.leftMargin = (leftHand ? gripWidthPx : 0) + dp(24) + safeInsets.left;
+            lp.rightMargin = (leftHand ? 0 : gripWidthPx) + dp(24) + safeInsets.right;
+        }
+        messageView.setLayoutParams(lp);
+    }
+
     private void showMessage(String message) {
         showMessage(message, 2100L, null);
     }
@@ -10797,21 +10833,36 @@ public class MainActivity extends Activity implements TextureView.SurfaceTexture
     private void showMessage(String message, long durationMs, View.OnClickListener onClickAction) {
         if (isFinishing() || isDestroyed()) return;
         if (messageView == null) { UiKit.showToast(this, message); return; }
+        WindowMetricsHelper.WindowSizeInfo windowInfo = WindowMetricsHelper.computeWindowSizeInfo(this);
+        boolean isWide = windowInfo.isLandscape || (windowInfo.widthDp >= windowInfo.heightDp);
+        updateMessageViewLayoutParams(isWide);
         long timeoutMs = Math.max(800L, durationMs);
+        messageView.animate().cancel();
         messageView.setText(message);
         messageView.setOnClickListener(onClickAction);
         messageView.setClickable(onClickAction != null);
         messageView.setVisibility(View.VISIBLE);
+        messageView.setAlpha(0f);
+        messageView.setTranslationY(dp(8));
+        messageView.animate().alpha(1f).translationY(0f).setDuration(140).start();
         toastUntil = System.currentTimeMillis() + timeoutMs;
         messageView.removeCallbacks(hideMessage);
         messageView.postDelayed(hideMessage, timeoutMs);
     }
 
     private final Runnable hideMessage = () -> {
+        if (isFinishing() || isDestroyed()) return;
         if (messageView != null && System.currentTimeMillis() >= toastUntil) {
-            messageView.setVisibility(View.GONE);
-            messageView.setOnClickListener(null);
-            messageView.setClickable(false);
+            final TextView target = messageView;
+            target.animate().cancel();
+            target.animate().alpha(0f).translationY(dp(6)).setDuration(200)
+                    .withEndAction(() -> {
+                        if (System.currentTimeMillis() >= toastUntil) {
+                            target.setVisibility(View.GONE);
+                            target.setOnClickListener(null);
+                            target.setClickable(false);
+                        }
+                    }).start();
         }
     };
 

@@ -200,6 +200,19 @@ final class UiKit {
     private static final String TOAST_VIEW_TAG = "lika_darkroom_toast_pill";
     private static final android.os.Handler TOAST_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
 
+    static void styleToastPill(Context context, TextView pill) {
+        if (context == null || pill == null) return;
+        pill.setTextSize(11f);
+        pill.setTextColor(0xfff1f2ec);
+        pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pill.setLetterSpacing(0.02f);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMaxLines(3);
+        pill.setPadding(dp(context, 16), dp(context, 9), dp(context, 16), dp(context, 9));
+        pill.setBackground(round(context, 0xeb121617, 20f, 0x88d7b574, dp(context, 1)));
+        pill.setElevation(dp(context, 10));
+    }
+
     static void showToast(Context context, CharSequence message) {
         showToast(context, message, false);
     }
@@ -226,14 +239,7 @@ final class UiKit {
             if (pill == null) {
                 pill = new TextView(activity);
                 pill.setTag(TOAST_VIEW_TAG);
-                pill.setTextSize(11.5f);
-                pill.setTextColor(0xfff1f2ec);
-                pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                pill.setGravity(Gravity.CENTER);
-                pill.setMaxLines(3);
-                pill.setPadding(dp(activity, 18), dp(activity, 10), dp(activity, 18), dp(activity, 10));
-                pill.setBackground(round(activity, 0xee14191a, 20f, 0x99d7b574, dp(activity, 1)));
-                pill.setElevation(dp(activity, 10));
+                styleToastPill(activity, pill);
                 pill.setClickable(false);
                 pill.setFocusable(false);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
